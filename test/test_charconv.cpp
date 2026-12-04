@@ -270,8 +270,10 @@ void test_from_chars_tight_bounds()
 
         const auto past_signed_max {to_string_in_base(signed_max_magnitude + 1U, base, &ok)};
         BOOST_TEST(ok);
-        const auto past_signed_min {"-" + to_string_in_base(signed_max_magnitude + 2U, base, &ok)};
+        // Prefixed by insert because "-" + std::string trips GCC 12 -Wrestrict at -O3
+        auto past_signed_min {to_string_in_base(signed_max_magnitude + 2U, base, &ok)};
         BOOST_TEST(ok);
+        past_signed_min.insert(past_signed_min.begin(), '-');
 
         for (const auto& text : {past_signed_max, past_signed_min})
         {
