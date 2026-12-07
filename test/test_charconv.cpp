@@ -246,6 +246,46 @@ void test_from_chars_maximum_and_overflow()
     }
 }
 
+// One past each extreme in every base, the tightest overflow: the smallest
+// multiple of base above the unsigned maximum, 2^255, and -(2^255 + 1). These
+// must fail with the pointer past the whole number and the value untouched.
+void test_from_chars_tight_bounds()
+{
+    const uint256 max {uint256_max()};
+    const uint256 signed_max_magnitude {max >> 1};
+
+    for (int base {2}; base <= 36; ++base)
+    {
+        bool ok {false};
+        const auto past_unsigned_max {to_string_in_base(max / static_cast<uint256>(base) + 1U, base, &ok) + "0"};
+        BOOST_TEST(ok);
+
+        {
+            uint256 parsed {42U};
+            const auto r {boost::charconv::from_chars(past_unsigned_max.data(), past_unsigned_max.data() + past_unsigned_max.size(), parsed, base)};
+            BOOST_TEST(r.ec == std::errc::result_out_of_range);
+            BOOST_TEST_EQ(r.ptr, past_unsigned_max.data() + past_unsigned_max.size());
+            BOOST_TEST_EQ(parsed, uint256{42U});
+        }
+
+        const auto past_signed_max {to_string_in_base(signed_max_magnitude + 1U, base, &ok)};
+        BOOST_TEST(ok);
+        // Prefixed by insert because "-" + std::string trips GCC 12 -Wrestrict at -O3
+        auto past_signed_min {to_string_in_base(signed_max_magnitude + 2U, base, &ok)};
+        BOOST_TEST(ok);
+        past_signed_min.insert(past_signed_min.begin(), '-');
+
+        for (const auto& text : {past_signed_max, past_signed_min})
+        {
+            int256 parsed {42};
+            const auto r {boost::charconv::from_chars(text.data(), text.data() + text.size(), parsed, base)};
+            BOOST_TEST(r.ec == std::errc::result_out_of_range);
+            BOOST_TEST_EQ(r.ptr, text.data() + text.size());
+            BOOST_TEST(parsed == int256{42});
+        }
+    }
+}
+
 void test_from_chars_invalid()
 {
     // A sign, in either direction, is not part of an unsigned value.
@@ -526,6 +566,7 @@ int main()
     test_from_chars_partial();
     test_string_view_overload();
     test_from_chars_maximum_and_overflow();
+    test_from_chars_tight_bounds();
     test_to_chars_every_base();
     test_from_chars_round_trips();
     test_random_round_trips();

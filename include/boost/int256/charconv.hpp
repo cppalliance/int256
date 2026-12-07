@@ -281,6 +281,98 @@ BOOST_INT256_HOST_DEVICE constexpr int num_digits(const int256::uint256& x) noex
     return estimated_digits;
 }
 
+// Parses [first, last) into a 256-bit Integer with the contract of Boost.Charconv's
+// from_chars_integer_impl. That function assigns BOOST_CHARCONV_INT128_MAX to uint256
+// in a branch that is a plain if before C++17, and uint256 has no builtin 128-bit
+// operands without BOOST_INT256_HAS_INT128, so its loop is mirrored here for that case.
+template <typename Integer>
+BOOST_INT256_HOST_DEVICE BOOST_CXX14_CONSTEXPR from_chars_result from_chars_256_impl(const char* first, const char* last, Integer& value, const int base) noexcept
+{
+    #if defined(BOOST_CHARCONV_HAS_INT128) && !defined(BOOST_INT256_HAS_INT128)
+
+    if (!((first <= last) && (base >= 2 && base <= 36)))
+    {
+        return {first, std::errc::invalid_argument};
+    }
+
+    auto is_negative {false};
+    auto next {first};
+
+    if (next != last)
+    {
+        if (std::numeric_limits<Integer>::is_signed && *next == '-')
+        {
+            is_negative = true;
+            ++next;
+        }
+        else if (*next == '-' || *next == '+' || *next == ' ')
+        {
+            return {first, std::errc::invalid_argument};
+        }
+    }
+
+    // The magnitude of the most negative value is one more than the maximum
+    int256::uint256 max_value {static_cast<int256::uint256>((std::numeric_limits<Integer>::max)())};
+    if (is_negative)
+    {
+        ++max_value;
+    }
+
+    const int256::uint256 unsigned_base {static_cast<int256::uint256>(base)};
+    const int256::uint256 overflow_value {max_value / unsigned_base};
+    const int256::uint256 max_digit {max_value % unsigned_base};
+
+    if (next == last)
+    {
+        return {first, std::errc::invalid_argument};
+    }
+
+    const auto first_digit {digit_from_char(*next)};
+    if (first_digit >= base)
+    {
+        return {first, std::errc::invalid_argument};
+    }
+
+    int256::uint256 result {first_digit};
+    auto overflowed {false};
+
+    // Every digit is checked against the bound, which avoids relying on Charconv's
+    // log_2_table (Boost 1.86 and later) for an unchecked leading window
+    for (++next; next != last; ++next)
+    {
+        const auto current_digit {digit_from_char(*next)};
+        if (current_digit >= base)
+        {
+            break;
+        }
+
+        if (result < overflow_value || (result == overflow_value && current_digit <= max_digit))
+        {
+            result = result * unsigned_base + current_digit;
+        }
+        else
+        {
+            // Keep consuming digits so the returned pointer is past the whole number
+            overflowed = true;
+        }
+    }
+
+    if (overflowed)
+    {
+        return {next, std::errc::result_out_of_range};
+    }
+
+    value = is_negative ? static_cast<Integer>(-result) : static_cast<Integer>(result);
+
+    return {next, std::errc()};
+
+    #else
+
+    return from_chars_integer_impl<Integer, int256::uint256>(first, last, value, base);
+
+    #endif
+}
+
 } // namespace detail
 
 // Every base, base 10 included, goes through the base-parameterized four argument
@@ -303,12 +395,12 @@ BOOST_INT256_HOST_DEVICE BOOST_CHARCONV_CONSTEXPR to_chars_result to_chars(char*
 
 BOOST_INT256_HOST_DEVICE BOOST_CHARCONV_GCC5_CONSTEXPR from_chars_result from_chars(const char* first, const char* last, int256::uint256& value, const int base = 10) noexcept
 {
-    return detail::from_chars_integer_impl<int256::uint256, int256::uint256>(first, last, value, base);
+    return detail::from_chars_256_impl(first, last, value, base);
 }
 
 BOOST_CHARCONV_GCC5_CONSTEXPR from_chars_result from_chars(core::string_view sv, int256::uint256& value, const int base = 10) noexcept
 {
-    return detail::from_chars_integer_impl<int256::uint256, int256::uint256>(sv.data(), sv.data() + sv.size(), value, base);
+    return detail::from_chars_256_impl(sv.data(), sv.data() + sv.size(), value, base);
 }
 
 // The signed twins. Same note as above about to_chars_integer_impl's buffer size: this
@@ -325,12 +417,12 @@ BOOST_INT256_HOST_DEVICE BOOST_CHARCONV_CONSTEXPR to_chars_result to_chars(char*
 
 BOOST_INT256_HOST_DEVICE BOOST_CHARCONV_GCC5_CONSTEXPR from_chars_result from_chars(const char* first, const char* last, int256::int256& value, const int base = 10) noexcept
 {
-    return detail::from_chars_integer_impl<int256::int256, int256::uint256>(first, last, value, base);
+    return detail::from_chars_256_impl(first, last, value, base);
 }
 
 BOOST_CHARCONV_GCC5_CONSTEXPR from_chars_result from_chars(core::string_view sv, int256::int256& value, const int base = 10) noexcept
 {
-    return detail::from_chars_integer_impl<int256::int256, int256::uint256>(sv.data(), sv.data() + sv.size(), value, base);
+    return detail::from_chars_256_impl(sv.data(), sv.data() + sv.size(), value, base);
 }
 
 } // namespace charconv

@@ -93,6 +93,10 @@ smp widen_i(boost::int256::detail::builtin_u128 v, std::false_type)
     return smp{smp{hi} << 64} | smp{lo};
 }
 
+// builtin_i128 is only in the operand list on the __int128 path; MSVC's
+// std::_Signed128 is left out, so the overload would be unused there.
+#if defined(BOOST_INT256_HAS_INT128)
+
 smp widen_i(boost::int256::detail::builtin_i128 v, std::false_type)
 {
     using builtin_u128 = boost::int256::detail::builtin_u128;
@@ -109,6 +113,8 @@ smp widen_i(boost::int256::detail::builtin_i128 v, std::false_type)
 
     return -magnitude;
 }
+
+#endif // BOOST_INT256_HAS_INT128
 
 #endif
 
@@ -541,16 +547,21 @@ T directed_min(std::true_type /* narrow */)
 
 #if defined(BOOST_INT256_HAS_INT128) || defined(BOOST_INT256_HAS_MSVC_INT128)
 
-boost::int256::detail::builtin_u128 directed_max_impl(std::true_type)
+// Dispatched on is_signed_operand<T>: true_type selects the signed maximum.
+boost::int256::detail::builtin_u128 directed_max_impl(std::false_type)
 {
     return ~static_cast<boost::int256::detail::builtin_u128>(0);
 }
 
-boost::int256::detail::builtin_i128 directed_max_impl(std::false_type)
+#if defined(BOOST_INT256_HAS_INT128)
+
+boost::int256::detail::builtin_i128 directed_max_impl(std::true_type)
 {
     return static_cast<boost::int256::detail::builtin_i128>(
         (static_cast<boost::int256::detail::builtin_u128>(1) << 127) - 1);
 }
+
+#endif // BOOST_INT256_HAS_INT128
 
 template <typename T>
 T directed_max(std::false_type /* wide */)
