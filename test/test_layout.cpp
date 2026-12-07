@@ -33,6 +33,13 @@ constexpr uint256 zero {};
 
 using words_type = decltype(zero.words);
 
+// The natural alignment of a std::uint64_t member. GCC before 8 reports the preferred
+// alignment of 8 for alignof(std::uint64_t) on i386, where a member is only 4-aligned
+struct word_member
+{
+    std::uint64_t word;
+};
+
 } // namespace
 
 // The member is a plain array of four unsigned 64-bit words.
@@ -42,7 +49,7 @@ static_assert(std::extent<words_type>::value == 4,
               "uint256::words must hold exactly four words");
 
 static_assert(sizeof(uint256) == 32, "uint256 must be exactly 256 bits wide");
-static_assert(alignof(uint256) == alignof(std::uint64_t),
+static_assert(alignof(uint256) == alignof(word_member),
               "uint256 must be naturally aligned; alignas(32) would break std::vector under C++14");
 
 static_assert(std::is_trivially_copyable<uint256>::value, "uint256 must be trivially copyable");
@@ -155,7 +162,7 @@ static_assert(std::extent<decltype(int256{}.words)>::value == 4,
               "int256::words must hold exactly four words");
 
 static_assert(sizeof(int256) == 32, "int256 must be exactly 256 bits wide");
-static_assert(alignof(int256) == alignof(std::uint64_t),
+static_assert(alignof(int256) == alignof(word_member),
               "int256 must be naturally aligned, matching uint256");
 static_assert(alignof(int256) == alignof(uint256), "int256 and uint256 must agree on alignment");
 

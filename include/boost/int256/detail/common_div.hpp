@@ -477,6 +477,13 @@ BOOST_INT256_HOST_DEVICE constexpr void one_word_div(const T& lhs, const std::ui
 // the m - n + 1 word quotient to q. With need_remainder the n word remainder is left in u[0..n-1]
 // and the words above it are cleared, otherwise u is scratch. u needs one word more than m for
 // the normalization, which is why it is five words wide.
+// GCC 5 through 7 report a false -Warray-bounds on the normalization loops once this is
+// inlined at -O3, even though the loop bounds are capped by the asserted shape
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ <= 7
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
+
 template <bool need_remainder>
 BOOST_INT256_HOST_DEVICE constexpr void knuth_divide(std::uint64_t (&u)[5], const std::size_t m,
                                                      const std::uint64_t (&v)[4], const std::size_t n,
@@ -625,6 +632,9 @@ BOOST_INT256_HOST_DEVICE constexpr void knuth_divide(std::uint64_t (&u)[5], cons
     }
 }
 
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ <= 7
+#  pragma GCC diagnostic pop
+#endif
 
 namespace impl {
 
