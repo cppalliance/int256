@@ -35,7 +35,9 @@
 #  pragma GCC diagnostic ignored "-Wundef"
 #  pragma GCC diagnostic ignored "-Wshadow"
 #  pragma GCC diagnostic ignored "-Wuseless-cast"
-#  pragma GCC diagnostic ignored "-Wdeprecated-copy"
+#  if __GNUC__ >= 9
+#    pragma GCC diagnostic ignored "-Wdeprecated-copy"
+#  endif
 #endif
 
 #include <boost/random/uniform_int_distribution.hpp>

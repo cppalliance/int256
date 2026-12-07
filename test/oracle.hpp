@@ -65,7 +65,9 @@
 #  pragma GCC diagnostic ignored "-Wfloat-equal"
 #  pragma GCC diagnostic ignored "-Wundef"
 #  pragma GCC diagnostic ignored "-Wuseless-cast"
-#  pragma GCC diagnostic ignored "-Wduplicated-branches"
+#  if __GNUC__ >= 7
+#    pragma GCC diagnostic ignored "-Wduplicated-branches"
+#  endif
 #  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #elif defined(_MSC_VER)
 #  pragma warning(push)
