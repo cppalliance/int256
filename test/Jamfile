@@ -57,6 +57,8 @@ project : requirements
 run quick.cpp ;
 
 run test_layout.cpp ;
+run test_shift_words.cpp ;
+run test_inc_dec_words.cpp ;
 run test_u256.cpp ;
 run test_u256_vs_multiprecision.cpp ;
 run test_limits_u256.cpp ;

@@ -14,9 +14,45 @@
 
 #endif
 
+// The overflow builtins and the carry-chain builtins keep loops over the four word types
+// scalar on x86-64, because GCC and Clang only vectorize a carry that is spelled as a plain
+// comparison. GCC before 14 does not turn that comparison back into adc/sbb inside loops, so
+// it keeps the old paths. On ARM64 NEON holds only one 128-bit value per register and
+// vectorizing a 256-bit add across many values loses to the scalar adc chain
+#if defined(__x86_64__) && !defined(_WIN32) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 14))
+#  define BOOST_INT256_HAS_VECTORIZABLE_ADD
+#endif
+
 namespace boost {
 namespace int256 {
 namespace detail {
+
+// Carry out of a + b, where sum = a + b. GCC only emits adc for the comparison against the
+// sum, while Clang scalarizes that same comparison when it vectorizes with AVX2 but handles
+// the comparison of the inputs well
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t
+add_carry_word(const std::uint64_t a, const std::uint64_t b, const std::uint64_t sum) noexcept
+{
+    #ifdef __clang__
+
+    static_cast<void>(sum);
+    return static_cast<std::uint64_t>(~a < b);
+
+    #else
+
+    static_cast<void>(b);
+    return static_cast<std::uint64_t>(sum < a);
+
+    #endif
+}
+
+// Borrow out of a - b, where difference = a - b
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t
+sub_borrow_word(const std::uint64_t a, const std::uint64_t b, const std::uint64_t difference) noexcept
+{
+    static_cast<void>(b);
+    return static_cast<std::uint64_t>(difference > a);
+}
 
 // One word of an add-with-carry chain. carry_in must be 0 or 1 and the result is 0 or 1,
 // so the two partial carries can never both be set. The overflow builtins are constexpr
@@ -89,7 +125,27 @@ sub_borrow(const std::uint64_t a, const std::uint64_t b, const std::uint64_t bor
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T& lhs, const T& rhs) noexcept
 {
-    #if defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    // Comparison carries: intermediate carry can be 0, 1, or 2. The (sum < partial) form
+    // still works for a carry-in of 2, and this is the spelling AVX2 loops vectorize
+    const auto s0 {lhs.words[0] + rhs.words[0]};
+    const auto c0 {add_carry_word(lhs.words[0], rhs.words[0], s0)};
+
+    const auto ab1 {lhs.words[1] + rhs.words[1]};
+    const auto s1 {ab1 + c0};
+    const auto c1 {add_carry_word(lhs.words[1], rhs.words[1], ab1) + static_cast<std::uint64_t>(s1 < ab1)};
+
+    const auto ab2 {lhs.words[2] + rhs.words[2]};
+    const auto s2 {ab2 + c1};
+    const auto c2 {add_carry_word(lhs.words[2], rhs.words[2], ab2) + static_cast<std::uint64_t>(s2 < ab2)};
+
+    const auto ab3 {lhs.words[3] + rhs.words[3]};
+    const auto s3 {ab3 + c2};
+
+    return T{s3, s2, s1, s0};
+
+    #elif defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -121,6 +177,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -132,13 +190,27 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
     add_carry(lhs.words[3], rhs.words[3], carry, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 // 256-bit plus one word
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T& lhs, const std::uint64_t rhs) noexcept
 {
-    #if defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto s0 {lhs.words[0] + rhs};
+    const auto c0 {add_carry_word(lhs.words[0], rhs, s0)};
+    const auto s1 {lhs.words[1] + c0};
+    const auto c1 {static_cast<std::uint64_t>(s1 < c0)};
+    const auto s2 {lhs.words[2] + c1};
+    const auto c2 {static_cast<std::uint64_t>(s2 < c1)};
+    const auto s3 {lhs.words[3] + c2};
+
+    return T{s3, s2, s1, s0};
+
+    #elif defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -156,6 +228,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -167,13 +241,35 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
     add_carry(lhs.words[3], UINT64_C(0), carry, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 // Full 256-bit subtraction, modulo 2^256
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T& lhs, const T& rhs) noexcept
 {
-    #if defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto d0 {lhs.words[0] - rhs.words[0]};
+    const auto b0 {sub_borrow_word(lhs.words[0], rhs.words[0], d0)};
+
+    const auto ab1 {lhs.words[1] - rhs.words[1]};
+    const auto bb1 {sub_borrow_word(lhs.words[1], rhs.words[1], ab1)};
+    const auto d1 {ab1 - b0};
+    const auto b1 {bb1 + static_cast<std::uint64_t>(d1 > ab1)};
+
+    const auto ab2 {lhs.words[2] - rhs.words[2]};
+    const auto bb2 {sub_borrow_word(lhs.words[2], rhs.words[2], ab2)};
+    const auto d2 {ab2 - b1};
+    const auto b2 {bb2 + static_cast<std::uint64_t>(d2 > ab2)};
+
+    const auto ab3 {lhs.words[3] - rhs.words[3]};
+    const auto d3 {ab3 - b2};
+
+    return T{d3, d2, d1, d0};
+
+    #elif defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -205,6 +301,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -216,13 +314,27 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
     sub_borrow(lhs.words[3], rhs.words[3], borrow, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 // 256-bit minus one word
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T& lhs, const std::uint64_t rhs) noexcept
 {
-    #if defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto d0 {lhs.words[0] - rhs};
+    const auto b0 {sub_borrow_word(lhs.words[0], rhs, d0)};
+    const auto d1 {lhs.words[1] - b0};
+    const auto b1 {static_cast<std::uint64_t>(d1 > lhs.words[1])};
+    const auto d2 {lhs.words[2] - b1};
+    const auto b2 {static_cast<std::uint64_t>(d2 > lhs.words[2])};
+    const auto d3 {lhs.words[3] - b2};
+
+    return T{d3, d2, d1, d0};
+
+    #elif defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -240,6 +352,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -251,6 +365,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
     sub_borrow(lhs.words[3], UINT64_C(0), borrow, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 } // namespace detail
