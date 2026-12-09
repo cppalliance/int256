@@ -71,12 +71,157 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t umul(
     return a * b;
 }
 
+#if defined(BOOST_INT256_HAS_X86_64_MUL_ASM)
+
+#if defined(__BMI2__)
+
+// BMI2 (and ADX when present): same ten limb products as the portable path, with
+// mulx for every 64x64->128 step. ADCX is used when __ADX__ is set; otherwise ADC.
+// Intrinsics keep register allocation with the compiler, which avoids the pressure
+// that a dual-chain adcx/adox asm block hits on this width.
+BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::uint64_t a1,
+                                             const std::uint64_t a2, const std::uint64_t a3,
+                                             const std::uint64_t b0, const std::uint64_t b1,
+                                             const std::uint64_t b2, const std::uint64_t b3,
+                                             std::uint64_t& r0, std::uint64_t& r1,
+                                             std::uint64_t& r2, std::uint64_t& r3) noexcept
+{
+    #if defined(__ADX__)
+    #  define BOOST_INT256_MUL_ADC(cin, a, b, out) _addcarryx_u64((cin), (a), (b), (out))
+    #else
+    #  define BOOST_INT256_MUL_ADC(cin, a, b, out) _addcarry_u64((cin), (a), (b), (out))
+    #endif
+
+    unsigned long long lo {};
+    unsigned long long hi {};
+    unsigned long long t0 {};
+    unsigned long long t1 {};
+    unsigned long long t2 {};
+    unsigned long long t3 {};
+    unsigned char c {};
+
+    t0 = _mulx_u64(a0, b0, &hi);
+    t1 = hi;
+
+    lo = _mulx_u64(a1, b0, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t1, lo, &t1);
+    c = BOOST_INT256_MUL_ADC(c, 0, hi, &t2);
+
+    lo = _mulx_u64(a2, b0, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
+    c = BOOST_INT256_MUL_ADC(c, 0, hi, &t3);
+
+    lo = _mulx_u64(a3, b0, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    lo = _mulx_u64(a0, b1, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t1, lo, &t1);
+    c = BOOST_INT256_MUL_ADC(c, t2, hi, &t2);
+    (void)BOOST_INT256_MUL_ADC(c, t3, 0, &t3);
+
+    lo = _mulx_u64(a1, b1, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
+    (void)BOOST_INT256_MUL_ADC(c, t3, hi, &t3);
+
+    lo = _mulx_u64(a2, b1, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    lo = _mulx_u64(a0, b2, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
+    (void)BOOST_INT256_MUL_ADC(c, t3, hi, &t3);
+
+    lo = _mulx_u64(a1, b2, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    lo = _mulx_u64(a0, b3, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    r0 = t0;
+    r1 = t1;
+    r2 = t2;
+    r3 = t3;
+
+    #undef BOOST_INT256_MUL_ADC
+}
+
+#else
+
+// Inline asm cannot appear in a constexpr function body before C++20, so the baseline
+// x86-64 schoolbook mul is wrapped in a non-constexpr helper. mul/adc keeps carries in
+// flags and avoids the stack spills GCC emits from the C++ form.
+BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::uint64_t a1,
+                                             const std::uint64_t a2, const std::uint64_t a3,
+                                             const std::uint64_t b0, const std::uint64_t b1,
+                                             const std::uint64_t b2, const std::uint64_t b3,
+                                             std::uint64_t& r0, std::uint64_t& r1,
+                                             std::uint64_t& r2, std::uint64_t& r3) noexcept
+{
+    __asm__ __volatile__(
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "movq %%rax, %[r0]\n\t"
+        "movq %%rdx, %[r1]\n\t"
+
+        "movq %[a1], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "addq %%rax, %[r1]\n\t"
+        "adcq $0, %%rdx\n\t"
+        "movq %%rdx, %[r2]\n\t"
+
+        "movq %[a2], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "addq %%rax, %[r2]\n\t"
+        "adcq $0, %%rdx\n\t"
+        "movq %%rdx, %[r3]\n\t"
+
+        "movq %[a3], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b1]\n\t"
+        "addq %%rax, %[r1]\n\t"
+        "adcq %%rdx, %[r2]\n\t"
+        "adcq $0, %[r3]\n\t"
+
+        "movq %[a1], %%rax\n\t"
+        "mulq %[b1]\n\t"
+        "addq %%rax, %[r2]\n\t"
+        "adcq %%rdx, %[r3]\n\t"
+
+        "movq %[a2], %%rax\n\t"
+        "mulq %[b1]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b2]\n\t"
+        "addq %%rax, %[r2]\n\t"
+        "adcq %%rdx, %[r3]\n\t"
+
+        "movq %[a1], %%rax\n\t"
+        "mulq %[b2]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b3]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        : [r0] "=&r" (r0), [r1] "=&r" (r1), [r2] "=&r" (r2), [r3] "=&r" (r3)
+        : [a0] "r" (a0), [a1] "r" (a1), [a2] "r" (a2), [a3] "r" (a3),
+          [b0] "r" (b0), [b1] "r" (b1), [b2] "r" (b2), [b3] "r" (b3)
+        : "cc", "rax", "rdx"
+    );
+}
+
+#endif // __BMI2__
+
+#endif // BOOST_INT256_HAS_X86_64_MUL_ASM
+
 // The word functions are templates so that this header does not need the complete
 // definition of uint256; T is deduced as uint256 at every call site
 
-// Low 256 bits of a 256x256 product. Six full products contribute to words 1 and 2 and the
-// four products that only reach word 3 are taken modulo 2^64. Each column is summed with
-// add_carry because a column of six terms can carry more than one
+// Low 256 bits of a 256x256 product. Ten limb products, accumulated row by row so each
+// partial product feeds a short add-with-carry chain instead of a wide column sum.
 template <typename T>
 BOOST_INT256_HOST_DEVICE constexpr T mul_words(const T& lhs, const T& rhs) noexcept
 {
@@ -90,39 +235,58 @@ BOOST_INT256_HOST_DEVICE constexpr T mul_words(const T& lhs, const T& rhs) noexc
     const auto b2 {rhs.words[2]};
     const auto b3 {rhs.words[3]};
 
-    std::uint64_t p00_hi {};
-    const auto p00_lo {umul(a0, b0, p00_hi)};
+    #if defined(BOOST_INT256_HAS_X86_64_MUL_ASM) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
-    std::uint64_t p01_hi {};
-    const auto p01_lo {umul(a0, b1, p01_hi)};
-    std::uint64_t p10_hi {};
-    const auto p10_lo {umul(a1, b0, p10_hi)};
+    if (!BOOST_INT256_IS_CONSTANT_EVALUATED(a0))
+    {
+        std::uint64_t r0 {};
+        std::uint64_t r1 {};
+        std::uint64_t r2 {};
+        std::uint64_t r3 {};
+        mul_words_asm(a0, a1, a2, a3, b0, b1, b2, b3, r0, r1, r2, r3);
+        return T{r3, r2, r1, r0};
+    }
 
-    std::uint64_t p02_hi {};
-    const auto p02_lo {umul(a0, b2, p02_hi)};
-    std::uint64_t p11_hi {};
-    const auto p11_lo {umul(a1, b1, p11_hi)};
-    std::uint64_t p20_hi {};
-    const auto p20_lo {umul(a2, b0, p20_hi)};
+    #endif
 
-    // Column 1
-    std::uint64_t r1 {};
-    auto carry_1 {add_carry(p00_hi, p01_lo, UINT64_C(0), r1)};
-    carry_1 += add_carry(r1, p10_lo, UINT64_C(0), r1);
+    std::uint64_t hi {};
+    auto r0 {umul(a0, b0, hi)};
+    auto r1 {hi};
 
-    // Column 2
-    std::uint64_t r2 {};
-    auto carry_2 {add_carry(p01_hi, p10_hi, UINT64_C(0), r2)};
-    carry_2 += add_carry(r2, p02_lo, UINT64_C(0), r2);
-    carry_2 += add_carry(r2, p11_lo, UINT64_C(0), r2);
-    carry_2 += add_carry(r2, p20_lo, UINT64_C(0), r2);
-    carry_2 += add_carry(r2, carry_1, UINT64_C(0), r2);
+    auto lo {umul(a1, b0, hi)};
+    auto c {add_carry(r1, lo, UINT64_C(0), r1)};
+    auto r2 {hi + c};
 
-    // Column 3 is the top of the result, so everything above it is discarded
-    const std::uint64_t r3 {p02_hi + p11_hi + p20_hi + carry_2 +
-                            a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0};
+    lo = umul(a2, b0, hi);
+    c = add_carry(r2, lo, UINT64_C(0), r2);
+    auto r3 {hi + c};
 
-    return T{r3, r2, r1, p00_lo};
+    lo = umul(a3, b0, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    lo = umul(a0, b1, hi);
+    c = add_carry(r1, lo, UINT64_C(0), r1);
+    c = add_carry(r2, hi, c, r2);
+    add_carry(r3, UINT64_C(0), c, r3);
+
+    lo = umul(a1, b1, hi);
+    c = add_carry(r2, lo, UINT64_C(0), r2);
+    add_carry(r3, hi, c, r3);
+
+    lo = umul(a2, b1, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    lo = umul(a0, b2, hi);
+    c = add_carry(r2, lo, UINT64_C(0), r2);
+    add_carry(r3, hi, c, r3);
+
+    lo = umul(a1, b2, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    lo = umul(a0, b3, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    return T{r3, r2, r1, r0};
 }
 
 // Low 256 bits of a 256x64 product: three full products and one taken modulo 2^64

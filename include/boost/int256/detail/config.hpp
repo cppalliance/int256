@@ -226,6 +226,12 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 #  ifdef __AVX2__
 #    include <immintrin.h>
 #  endif
+#  ifdef __BMI2__
+#    include <bmi2intrin.h>
+#  endif
+#  ifdef __ADX__
+#    include <adxintrin.h>
+#  endif
 #endif
 
 #elif defined(_M_AMD64) && !defined(__GNUC__)
@@ -269,6 +275,7 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 // Excluded on the CUDA and SYCL device passes (the device target is not x86-64)
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && !defined(__CUDA_ARCH__) && !defined(__SYCL_DEVICE_ONLY__)
 #  define BOOST_INT256_HAS_X86_64_DIVQ
+#  define BOOST_INT256_HAS_X86_64_MUL_ASM
 #endif
 
 // The same operation through the MSVC intrinsic

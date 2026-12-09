@@ -260,6 +260,12 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 #  ifdef __AVX2__
 #    include <immintrin.h>
 #  endif
+#  ifdef __BMI2__
+#    include <bmi2intrin.h>
+#  endif
+#  ifdef __ADX__
+#    include <adxintrin.h>
+#  endif
 #endif
 
 #elif defined(_M_AMD64) && !defined(__GNUC__)
@@ -303,6 +309,7 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 // Excluded on the CUDA and SYCL device passes (the device target is not x86-64)
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && !defined(__CUDA_ARCH__) && !defined(__SYCL_DEVICE_ONLY__)
 #  define BOOST_INT256_HAS_X86_64_DIVQ
+#  define BOOST_INT256_HAS_X86_64_MUL_ASM
 #endif
 
 // The same operation through the MSVC intrinsic
@@ -971,9 +978,45 @@ BOOST_INT256_HOST_DEVICE constexpr int countl_zero(T x) noexcept
 
 #endif
 
+// The overflow builtins and the carry-chain builtins keep loops over the four word types
+// scalar on x86-64, because GCC and Clang only vectorize a carry that is spelled as a plain
+// comparison. GCC before 14 does not turn that comparison back into adc/sbb inside loops, so
+// it keeps the old paths. On ARM64 NEON holds only one 128-bit value per register and
+// vectorizing a 256-bit add across many values loses to the scalar adc chain
+#if defined(__x86_64__) && !defined(_WIN32) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 14))
+#  define BOOST_INT256_HAS_VECTORIZABLE_ADD
+#endif
+
 namespace boost {
 namespace int256 {
 namespace detail {
+
+// Carry out of a + b, where sum = a + b. GCC only emits adc for the comparison against the
+// sum, while Clang scalarizes that same comparison when it vectorizes with AVX2 but handles
+// the comparison of the inputs well
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t
+add_carry_word(const std::uint64_t a, const std::uint64_t b, const std::uint64_t sum) noexcept
+{
+    #ifdef __clang__
+
+    static_cast<void>(sum);
+    return static_cast<std::uint64_t>(~a < b);
+
+    #else
+
+    static_cast<void>(b);
+    return static_cast<std::uint64_t>(sum < a);
+
+    #endif
+}
+
+// Borrow out of a - b, where difference = a - b
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t
+sub_borrow_word(const std::uint64_t a, const std::uint64_t b, const std::uint64_t difference) noexcept
+{
+    static_cast<void>(b);
+    return static_cast<std::uint64_t>(difference > a);
+}
 
 // One word of an add-with-carry chain. carry_in must be 0 or 1 and the result is 0 or 1,
 // so the two partial carries can never both be set. The overflow builtins are constexpr
@@ -1046,7 +1089,27 @@ sub_borrow(const std::uint64_t a, const std::uint64_t b, const std::uint64_t bor
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T& lhs, const T& rhs) noexcept
 {
-    #if defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    // Comparison carries: intermediate carry can be 0, 1, or 2. The (sum < partial) form
+    // still works for a carry-in of 2, and this is the spelling AVX2 loops vectorize
+    const auto s0 {lhs.words[0] + rhs.words[0]};
+    const auto c0 {add_carry_word(lhs.words[0], rhs.words[0], s0)};
+
+    const auto ab1 {lhs.words[1] + rhs.words[1]};
+    const auto s1 {ab1 + c0};
+    const auto c1 {add_carry_word(lhs.words[1], rhs.words[1], ab1) + static_cast<std::uint64_t>(s1 < ab1)};
+
+    const auto ab2 {lhs.words[2] + rhs.words[2]};
+    const auto s2 {ab2 + c1};
+    const auto c2 {add_carry_word(lhs.words[2], rhs.words[2], ab2) + static_cast<std::uint64_t>(s2 < ab2)};
+
+    const auto ab3 {lhs.words[3] + rhs.words[3]};
+    const auto s3 {ab3 + c2};
+
+    return T{s3, s2, s1, s0};
+
+    #elif defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -1078,6 +1141,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -1089,13 +1154,27 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
     add_carry(lhs.words[3], rhs.words[3], carry, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 // 256-bit plus one word
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T& lhs, const std::uint64_t rhs) noexcept
 {
-    #if defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto s0 {lhs.words[0] + rhs};
+    const auto c0 {add_carry_word(lhs.words[0], rhs, s0)};
+    const auto s1 {lhs.words[1] + c0};
+    const auto c1 {static_cast<std::uint64_t>(s1 < c0)};
+    const auto s2 {lhs.words[2] + c1};
+    const auto c2 {static_cast<std::uint64_t>(s2 < c1)};
+    const auto s3 {lhs.words[3] + c2};
+
+    return T{s3, s2, s1, s0};
+
+    #elif defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -1113,6 +1192,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -1124,13 +1205,35 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T add_words(const T
     add_carry(lhs.words[3], UINT64_C(0), carry, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 // Full 256-bit subtraction, modulo 2^256
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T& lhs, const T& rhs) noexcept
 {
-    #if defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto d0 {lhs.words[0] - rhs.words[0]};
+    const auto b0 {sub_borrow_word(lhs.words[0], rhs.words[0], d0)};
+
+    const auto ab1 {lhs.words[1] - rhs.words[1]};
+    const auto bb1 {sub_borrow_word(lhs.words[1], rhs.words[1], ab1)};
+    const auto d1 {ab1 - b0};
+    const auto b1 {bb1 + static_cast<std::uint64_t>(d1 > ab1)};
+
+    const auto ab2 {lhs.words[2] - rhs.words[2]};
+    const auto bb2 {sub_borrow_word(lhs.words[2], rhs.words[2], ab2)};
+    const auto d2 {ab2 - b1};
+    const auto b2 {bb2 + static_cast<std::uint64_t>(d2 > ab2)};
+
+    const auto ab3 {lhs.words[3] - rhs.words[3]};
+    const auto d3 {ab3 - b2};
+
+    return T{d3, d2, d1, d0};
+
+    #elif defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -1162,6 +1265,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -1173,13 +1278,27 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
     sub_borrow(lhs.words[3], rhs.words[3], borrow, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 // 256-bit minus one word
 template <typename T>
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T& lhs, const std::uint64_t rhs) noexcept
 {
-    #if defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto d0 {lhs.words[0] - rhs};
+    const auto b0 {sub_borrow_word(lhs.words[0], rhs, d0)};
+    const auto d1 {lhs.words[1] - b0};
+    const auto b1 {static_cast<std::uint64_t>(d1 > lhs.words[1])};
+    const auto d2 {lhs.words[2] - b1};
+    const auto b2 {static_cast<std::uint64_t>(d2 > lhs.words[2])};
+    const auto d3 {lhs.words[3] - b2};
+
+    return T{d3, d2, d1, d0};
+
+    #elif defined(BOOST_INT256_SUB_BORROW) && !defined(BOOST_INT256_HAS_BUILTIN_SUB_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -1197,6 +1316,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -1208,6 +1329,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
     sub_borrow(lhs.words[3], UINT64_C(0), borrow, r3);
 
     return T{r3, r2, r1, r0};
+
+    #endif
 }
 
 } // namespace detail
@@ -1216,6 +1339,137 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr T sub_words(const T
 
 #endif // BOOST_INT256_DETAIL_COMMON_ADD_HPP
 // ===== END boost/int256/detail/common_add.hpp =====
+// ===== BEGIN boost/int256/detail/common_shift.hpp =====
+// Copyright 2026 Matt Borland
+// Distributed under the Boost Software License, Version 1.0.
+// https://www.boost.org/LICENSE_1_0.txt
+
+#ifndef BOOST_INT256_DETAIL_COMMON_SHIFT_HPP
+#define BOOST_INT256_DETAIL_COMMON_SHIFT_HPP
+
+// [amalgamate] skipped duplicate include of boost/int256/detail/config.hpp
+
+#ifndef BOOST_INT256_BUILD_MODULE
+
+#include <cstdint>
+
+#endif
+
+// The switch-based shifts keep loops over these types scalar on x86-64. Emulating a
+// 256-bit SHLD/SHRD with only 0..63 bit counts and branch-free word selects lets the
+// compiler vectorize. ARM64 keeps the switch paths: a NEON register holds only one
+// 128-bit value, so vectorizing a 256-bit shift across many values is not a win there
+#if defined(__x86_64__) && !defined(_WIN32) && (defined(__clang__) || defined(__GNUC__))
+#  define BOOST_INT256_HAS_VECTORIZABLE_SHIFT
+#endif
+
+namespace boost {
+namespace int256 {
+namespace detail {
+
+// Four-word result of a 256-bit shift spelled for the vectorizer. w0 is the least
+// significant word, matching uint256::words
+struct shift256_words
+{
+    std::uint64_t w0;
+    std::uint64_t w1;
+    std::uint64_t w2;
+    std::uint64_t w3;
+};
+
+// All-ones when bit 6 of the count is set, else zero. Selects a one-word move
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t shift_word_mask_64(const std::uint64_t bits) noexcept
+{
+    return UINT64_C(0) - static_cast<std::uint64_t>((bits & 64U) != 0U);
+}
+
+// All-ones when bit 7 of the count is set, else zero. Selects a two-word move
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t shift_word_mask_128(const std::uint64_t bits) noexcept
+{
+    return UINT64_C(0) - static_cast<std::uint64_t>((bits & 128U) != 0U);
+}
+
+// Left shift of four words by bits in 0..255. Counts of 256 or more are undefined
+// for the operators, as with the builtins. Emulates SHLD so every shift count stays in 0..63
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr shift256_words u256_shl_words(
+    const std::uint64_t w0, const std::uint64_t w1, const std::uint64_t w2, const std::uint64_t w3,
+    const std::uint64_t bits) noexcept
+{
+    const auto amount {bits & 63U};
+    const auto s0 {w0 << amount};
+    const auto s1 {(w1 << amount) | ((w0 >> 1) >> (63U - amount))};
+    const auto s2 {(w2 << amount) | ((w1 >> 1) >> (63U - amount))};
+    const auto s3 {(w3 << amount) | ((w2 >> 1) >> (63U - amount))};
+
+    const auto m1 {shift_word_mask_64(bits)};
+    const auto t0 {s0 & ~m1};
+    const auto t1 {(s1 & ~m1) | (s0 & m1)};
+    const auto t2 {(s2 & ~m1) | (s1 & m1)};
+    const auto t3 {(s3 & ~m1) | (s2 & m1)};
+
+    const auto m2 {shift_word_mask_128(bits)};
+    return shift256_words{t0 & ~m2,
+                          t1 & ~m2,
+                          (t2 & ~m2) | (t0 & m2),
+                          (t3 & ~m2) | (t1 & m2)};
+}
+
+// Logical right shift of four words by bits in 0..255. Emulates SHRD
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr shift256_words u256_shr_words(
+    const std::uint64_t w0, const std::uint64_t w1, const std::uint64_t w2, const std::uint64_t w3,
+    const std::uint64_t bits) noexcept
+{
+    const auto amount {bits & 63U};
+    const auto s3 {w3 >> amount};
+    const auto s2 {(w2 >> amount) | ((w3 << 1) << (63U - amount))};
+    const auto s1 {(w1 >> amount) | ((w2 << 1) << (63U - amount))};
+    const auto s0 {(w0 >> amount) | ((w1 << 1) << (63U - amount))};
+
+    const auto m1 {shift_word_mask_64(bits)};
+    const auto t3 {s3 & ~m1};
+    const auto t2 {(s2 & ~m1) | (s3 & m1)};
+    const auto t1 {(s1 & ~m1) | (s2 & m1)};
+    const auto t0 {(s0 & ~m1) | (s1 & m1)};
+
+    const auto m2 {shift_word_mask_128(bits)};
+    return shift256_words{(t0 & ~m2) | (t2 & m2),
+                          (t1 & ~m2) | (t3 & m2),
+                          t2 & ~m2,
+                          t3 & ~m2};
+}
+
+// Arithmetic right shift of four words by bits in 0..255. Emulates SHRD with sign fill
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr shift256_words i256_shr_words(
+    const std::uint64_t w0, const std::uint64_t w1, const std::uint64_t w2, const std::uint64_t w3,
+    const std::uint64_t bits) noexcept
+{
+    const auto amount {bits & 63U};
+    const auto signed_high {static_cast<std::int64_t>(w3)};
+    const auto fill {static_cast<std::uint64_t>(signed_high >> 63)};
+    const auto s3 {static_cast<std::uint64_t>(signed_high >> amount)};
+    const auto s2 {(w2 >> amount) | ((w3 << 1) << (63U - amount))};
+    const auto s1 {(w1 >> amount) | ((w2 << 1) << (63U - amount))};
+    const auto s0 {(w0 >> amount) | ((w1 << 1) << (63U - amount))};
+
+    const auto m1 {shift_word_mask_64(bits)};
+    const auto t3 {(s3 & ~m1) | (fill & m1)};
+    const auto t2 {(s2 & ~m1) | (s3 & m1)};
+    const auto t1 {(s1 & ~m1) | (s2 & m1)};
+    const auto t0 {(s0 & ~m1) | (s1 & m1)};
+
+    const auto m2 {shift_word_mask_128(bits)};
+    return shift256_words{(t0 & ~m2) | (t2 & m2),
+                          (t1 & ~m2) | (t3 & m2),
+                          (t2 & ~m2) | (fill & m2),
+                          (t3 & ~m2) | (fill & m2)};
+}
+
+} // namespace detail
+} // namespace int256
+} // namespace boost
+
+#endif // BOOST_INT256_DETAIL_COMMON_SHIFT_HPP
+// ===== END boost/int256/detail/common_shift.hpp =====
 // ===== BEGIN boost/int256/detail/common_mul.hpp =====
 // Copyright 2026 Matt Borland
 // Distributed under the Boost Software License, Version 1.0.
@@ -1290,12 +1544,157 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t umul(
     return a * b;
 }
 
+#if defined(BOOST_INT256_HAS_X86_64_MUL_ASM)
+
+#if defined(__BMI2__)
+
+// BMI2 (and ADX when present): same ten limb products as the portable path, with
+// mulx for every 64x64->128 step. ADCX is used when __ADX__ is set; otherwise ADC.
+// Intrinsics keep register allocation with the compiler, which avoids the pressure
+// that a dual-chain adcx/adox asm block hits on this width.
+BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::uint64_t a1,
+                                             const std::uint64_t a2, const std::uint64_t a3,
+                                             const std::uint64_t b0, const std::uint64_t b1,
+                                             const std::uint64_t b2, const std::uint64_t b3,
+                                             std::uint64_t& r0, std::uint64_t& r1,
+                                             std::uint64_t& r2, std::uint64_t& r3) noexcept
+{
+    #if defined(__ADX__)
+    #  define BOOST_INT256_MUL_ADC(cin, a, b, out) _addcarryx_u64((cin), (a), (b), (out))
+    #else
+    #  define BOOST_INT256_MUL_ADC(cin, a, b, out) _addcarry_u64((cin), (a), (b), (out))
+    #endif
+
+    unsigned long long lo {};
+    unsigned long long hi {};
+    unsigned long long t0 {};
+    unsigned long long t1 {};
+    unsigned long long t2 {};
+    unsigned long long t3 {};
+    unsigned char c {};
+
+    t0 = _mulx_u64(a0, b0, &hi);
+    t1 = hi;
+
+    lo = _mulx_u64(a1, b0, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t1, lo, &t1);
+    c = BOOST_INT256_MUL_ADC(c, 0, hi, &t2);
+
+    lo = _mulx_u64(a2, b0, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
+    c = BOOST_INT256_MUL_ADC(c, 0, hi, &t3);
+
+    lo = _mulx_u64(a3, b0, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    lo = _mulx_u64(a0, b1, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t1, lo, &t1);
+    c = BOOST_INT256_MUL_ADC(c, t2, hi, &t2);
+    (void)BOOST_INT256_MUL_ADC(c, t3, 0, &t3);
+
+    lo = _mulx_u64(a1, b1, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
+    (void)BOOST_INT256_MUL_ADC(c, t3, hi, &t3);
+
+    lo = _mulx_u64(a2, b1, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    lo = _mulx_u64(a0, b2, &hi);
+    c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
+    (void)BOOST_INT256_MUL_ADC(c, t3, hi, &t3);
+
+    lo = _mulx_u64(a1, b2, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    lo = _mulx_u64(a0, b3, &hi);
+    (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
+
+    r0 = t0;
+    r1 = t1;
+    r2 = t2;
+    r3 = t3;
+
+    #undef BOOST_INT256_MUL_ADC
+}
+
+#else
+
+// Inline asm cannot appear in a constexpr function body before C++20, so the baseline
+// x86-64 schoolbook mul is wrapped in a non-constexpr helper. mul/adc keeps carries in
+// flags and avoids the stack spills GCC emits from the C++ form.
+BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::uint64_t a1,
+                                             const std::uint64_t a2, const std::uint64_t a3,
+                                             const std::uint64_t b0, const std::uint64_t b1,
+                                             const std::uint64_t b2, const std::uint64_t b3,
+                                             std::uint64_t& r0, std::uint64_t& r1,
+                                             std::uint64_t& r2, std::uint64_t& r3) noexcept
+{
+    __asm__ __volatile__(
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "movq %%rax, %[r0]\n\t"
+        "movq %%rdx, %[r1]\n\t"
+
+        "movq %[a1], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "addq %%rax, %[r1]\n\t"
+        "adcq $0, %%rdx\n\t"
+        "movq %%rdx, %[r2]\n\t"
+
+        "movq %[a2], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "addq %%rax, %[r2]\n\t"
+        "adcq $0, %%rdx\n\t"
+        "movq %%rdx, %[r3]\n\t"
+
+        "movq %[a3], %%rax\n\t"
+        "mulq %[b0]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b1]\n\t"
+        "addq %%rax, %[r1]\n\t"
+        "adcq %%rdx, %[r2]\n\t"
+        "adcq $0, %[r3]\n\t"
+
+        "movq %[a1], %%rax\n\t"
+        "mulq %[b1]\n\t"
+        "addq %%rax, %[r2]\n\t"
+        "adcq %%rdx, %[r3]\n\t"
+
+        "movq %[a2], %%rax\n\t"
+        "mulq %[b1]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b2]\n\t"
+        "addq %%rax, %[r2]\n\t"
+        "adcq %%rdx, %[r3]\n\t"
+
+        "movq %[a1], %%rax\n\t"
+        "mulq %[b2]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        "movq %[a0], %%rax\n\t"
+        "mulq %[b3]\n\t"
+        "addq %%rax, %[r3]\n\t"
+
+        : [r0] "=&r" (r0), [r1] "=&r" (r1), [r2] "=&r" (r2), [r3] "=&r" (r3)
+        : [a0] "r" (a0), [a1] "r" (a1), [a2] "r" (a2), [a3] "r" (a3),
+          [b0] "r" (b0), [b1] "r" (b1), [b2] "r" (b2), [b3] "r" (b3)
+        : "cc", "rax", "rdx"
+    );
+}
+
+#endif // __BMI2__
+
+#endif // BOOST_INT256_HAS_X86_64_MUL_ASM
+
 // The word functions are templates so that this header does not need the complete
 // definition of uint256; T is deduced as uint256 at every call site
 
-// Low 256 bits of a 256x256 product. Six full products contribute to words 1 and 2 and the
-// four products that only reach word 3 are taken modulo 2^64. Each column is summed with
-// add_carry because a column of six terms can carry more than one
+// Low 256 bits of a 256x256 product. Ten limb products, accumulated row by row so each
+// partial product feeds a short add-with-carry chain instead of a wide column sum.
 template <typename T>
 BOOST_INT256_HOST_DEVICE constexpr T mul_words(const T& lhs, const T& rhs) noexcept
 {
@@ -1309,39 +1708,58 @@ BOOST_INT256_HOST_DEVICE constexpr T mul_words(const T& lhs, const T& rhs) noexc
     const auto b2 {rhs.words[2]};
     const auto b3 {rhs.words[3]};
 
-    std::uint64_t p00_hi {};
-    const auto p00_lo {umul(a0, b0, p00_hi)};
+    #if defined(BOOST_INT256_HAS_X86_64_MUL_ASM) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
-    std::uint64_t p01_hi {};
-    const auto p01_lo {umul(a0, b1, p01_hi)};
-    std::uint64_t p10_hi {};
-    const auto p10_lo {umul(a1, b0, p10_hi)};
+    if (!BOOST_INT256_IS_CONSTANT_EVALUATED(a0))
+    {
+        std::uint64_t r0 {};
+        std::uint64_t r1 {};
+        std::uint64_t r2 {};
+        std::uint64_t r3 {};
+        mul_words_asm(a0, a1, a2, a3, b0, b1, b2, b3, r0, r1, r2, r3);
+        return T{r3, r2, r1, r0};
+    }
 
-    std::uint64_t p02_hi {};
-    const auto p02_lo {umul(a0, b2, p02_hi)};
-    std::uint64_t p11_hi {};
-    const auto p11_lo {umul(a1, b1, p11_hi)};
-    std::uint64_t p20_hi {};
-    const auto p20_lo {umul(a2, b0, p20_hi)};
+    #endif
 
-    // Column 1
-    std::uint64_t r1 {};
-    auto carry_1 {add_carry(p00_hi, p01_lo, UINT64_C(0), r1)};
-    carry_1 += add_carry(r1, p10_lo, UINT64_C(0), r1);
+    std::uint64_t hi {};
+    auto r0 {umul(a0, b0, hi)};
+    auto r1 {hi};
 
-    // Column 2
-    std::uint64_t r2 {};
-    auto carry_2 {add_carry(p01_hi, p10_hi, UINT64_C(0), r2)};
-    carry_2 += add_carry(r2, p02_lo, UINT64_C(0), r2);
-    carry_2 += add_carry(r2, p11_lo, UINT64_C(0), r2);
-    carry_2 += add_carry(r2, p20_lo, UINT64_C(0), r2);
-    carry_2 += add_carry(r2, carry_1, UINT64_C(0), r2);
+    auto lo {umul(a1, b0, hi)};
+    auto c {add_carry(r1, lo, UINT64_C(0), r1)};
+    auto r2 {hi + c};
 
-    // Column 3 is the top of the result, so everything above it is discarded
-    const std::uint64_t r3 {p02_hi + p11_hi + p20_hi + carry_2 +
-                            a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0};
+    lo = umul(a2, b0, hi);
+    c = add_carry(r2, lo, UINT64_C(0), r2);
+    auto r3 {hi + c};
 
-    return T{r3, r2, r1, p00_lo};
+    lo = umul(a3, b0, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    lo = umul(a0, b1, hi);
+    c = add_carry(r1, lo, UINT64_C(0), r1);
+    c = add_carry(r2, hi, c, r2);
+    add_carry(r3, UINT64_C(0), c, r3);
+
+    lo = umul(a1, b1, hi);
+    c = add_carry(r2, lo, UINT64_C(0), r2);
+    add_carry(r3, hi, c, r3);
+
+    lo = umul(a2, b1, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    lo = umul(a0, b2, hi);
+    c = add_carry(r2, lo, UINT64_C(0), r2);
+    add_carry(r3, hi, c, r3);
+
+    lo = umul(a1, b2, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    lo = umul(a0, b3, hi);
+    add_carry(r3, lo, UINT64_C(0), r3);
+
+    return T{r3, r2, r1, r0};
 }
 
 // Low 256 bits of a 256x64 product: three full products and one taken modulo 2^64
@@ -2815,9 +3233,16 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t upper
 // A shift by a negative amount or by an amount of 256 or more is undefined behavior,
 // exactly as for the built-in shift operators, so the count arrives here already
 // reduced to an unsigned value below 256
-BOOST_INT256_HOST_DEVICE constexpr uint256 shift_left(const uint256& value, const unsigned count) noexcept
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr uint256 shift_left(const uint256& value, const unsigned count) noexcept
 {
     BOOST_INT256_ASSERT_MSG(count < 256U, "Shift count is out of range");
+
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_SHIFT)
+
+    const auto words {u256_shl_words(value.words[0], value.words[1], value.words[2], value.words[3], count)};
+    return uint256{words.w3, words.w2, words.w1, words.w0};
+
+    #else
 
     const auto word_shift {count >> 6U};
     const auto bit_shift {count & 63U};
@@ -2860,11 +3285,20 @@ BOOST_INT256_HOST_DEVICE constexpr uint256 shift_left(const uint256& value, cons
         default:
             return uint256{value.words[0] << bit_shift, UINT64_C(0), UINT64_C(0), UINT64_C(0)};
     }
+
+    #endif
 }
 
-BOOST_INT256_HOST_DEVICE constexpr uint256 shift_right(const uint256& value, const unsigned count) noexcept
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr uint256 shift_right(const uint256& value, const unsigned count) noexcept
 {
     BOOST_INT256_ASSERT_MSG(count < 256U, "Shift count is out of range");
+
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_SHIFT)
+
+    const auto words {u256_shr_words(value.words[0], value.words[1], value.words[2], value.words[3], count)};
+    return uint256{words.w3, words.w2, words.w1, words.w0};
+
+    #else
 
     const auto word_shift {count >> 6U};
     const auto bit_shift {count & 63U};
@@ -2906,6 +3340,8 @@ BOOST_INT256_HOST_DEVICE constexpr uint256 shift_right(const uint256& value, con
         default:
             return uint256{UINT64_C(0), UINT64_C(0), UINT64_C(0), value.words[3] >> bit_shift};
     }
+
+    #endif
 }
 
 } // namespace detail
@@ -3858,6 +4294,23 @@ BOOST_INT256_HOST_DEVICE inline uint256& uint256::operator>>=(const Integer rhs)
 
 BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator++() noexcept
 {
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    // Branch-free carry: the nested early-exit form stays scalar in loops, while this
+    // spelling vectorizes and still emits add/adc for a single value
+    const auto n0 {words[0] + UINT64_C(1)};
+    const auto c0 {static_cast<std::uint64_t>(n0 == UINT64_C(0))};
+    const auto n1 {words[1] + c0};
+    const auto c1 {static_cast<std::uint64_t>(n1 < c0)};
+    const auto n2 {words[2] + c1};
+    const auto c2 {static_cast<std::uint64_t>(n2 < c1)};
+    words[0] = n0;
+    words[1] = n1;
+    words[2] = n2;
+    words[3] += c2;
+
+    #else
+
     if (++words[0] == UINT64_C(0))
     {
         if (++words[1] == UINT64_C(0))
@@ -3868,6 +4321,8 @@ BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator++() noexcept
             }
         }
     }
+
+    #endif
 
     return *this;
 }
@@ -3881,6 +4336,21 @@ BOOST_INT256_HOST_DEVICE constexpr uint256 uint256::operator++(int) noexcept
 
 BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator--() noexcept
 {
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto n0 {words[0] - UINT64_C(1)};
+    const auto b0 {static_cast<std::uint64_t>(words[0] == UINT64_C(0))};
+    const auto n1 {words[1] - b0};
+    const auto b1 {static_cast<std::uint64_t>(n1 > words[1])};
+    const auto n2 {words[2] - b1};
+    const auto b2 {static_cast<std::uint64_t>(n2 > words[2])};
+    words[0] = n0;
+    words[1] = n1;
+    words[2] = n2;
+    words[3] -= b2;
+
+    #else
+
     if (--words[0] == UINT64_MAX)
     {
         if (--words[1] == UINT64_MAX)
@@ -3891,6 +4361,8 @@ BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator--() noexcept
             }
         }
     }
+
+    #endif
 
     return *this;
 }
@@ -5038,7 +5510,25 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr int256 to_signed_bi
 // asm pass measured that round trip costing two extra register moves on gcc
 BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr int256 add_words_signed(const int256& lhs, const int256& rhs) noexcept
 {
-    #if defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto s0 {lhs.words[0] + rhs.words[0]};
+    const auto c0 {add_carry_word(lhs.words[0], rhs.words[0], s0)};
+
+    const auto ab1 {lhs.words[1] + rhs.words[1]};
+    const auto s1 {ab1 + c0};
+    const auto c1 {add_carry_word(lhs.words[1], rhs.words[1], ab1) + static_cast<std::uint64_t>(s1 < ab1)};
+
+    const auto ab2 {lhs.words[2] + rhs.words[2]};
+    const auto s2 {ab2 + c1};
+    const auto c2 {add_carry_word(lhs.words[2], rhs.words[2], ab2) + static_cast<std::uint64_t>(s2 < ab2)};
+
+    const auto ab3 {lhs.words[3] + rhs.words[3]};
+    const auto s3 {ab3 + c2};
+
+    return from_words(s3, s2, s1, s0);
+
+    #elif defined(BOOST_INT256_ADD_CARRY) && !defined(BOOST_INT256_HAS_BUILTIN_ADD_OVERFLOW) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
     {
@@ -5070,6 +5560,8 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr int256 add_words_si
 
     #endif
 
+    #if !defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
     std::uint64_t r0 {};
     std::uint64_t r1 {};
     std::uint64_t r2 {};
@@ -5081,17 +5573,23 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr int256 add_words_si
     add_carry(lhs.words[3], rhs.words[3], carry, r3);
 
     return from_words(r3, r2, r1, r0);
+
+    #endif
 }
 
-// Logical left shift, sign-agnostic like uint256's own shift_left, whose exact structure
-// this mirrors: a version that instead called detail::shift_left(uint256, unsigned) through
-// to_unsigned_bits/to_signed_bits measured a full 32-byte stack copy on the perf-parity asm
-// pass, because shift_left is not small enough to always inline and a reference parameter
-// forces the temporary to be materialized somewhere addressable. Building the result
-// through from_words avoids ever needing that temporary
-BOOST_INT256_HOST_DEVICE constexpr int256 shift_left(const int256& value, const unsigned count) noexcept
+// Logical left shift, sign-agnostic like uint256's own shift_left. Built through from_words
+// rather than routing through uint256: that round trip measured a full 32-byte stack copy on
+// the perf-parity asm pass when the helper was not always inlined
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr int256 shift_left(const int256& value, const unsigned count) noexcept
 {
     BOOST_INT256_ASSERT_MSG(count < 256U, "Shift count is out of range");
+
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_SHIFT)
+
+    const auto words {u256_shl_words(value.words[0], value.words[1], value.words[2], value.words[3], count)};
+    return from_words(words.w3, words.w2, words.w1, words.w0);
+
+    #else
 
     const auto word_shift {count >> 6U};
     const auto bit_shift {count & 63U};
@@ -5133,14 +5631,23 @@ BOOST_INT256_HOST_DEVICE constexpr int256 shift_left(const int256& value, const 
         default:
             return from_words(value.words[0] << bit_shift, UINT64_C(0), UINT64_C(0), UINT64_C(0));
     }
+
+    #endif
 }
 
 // Arithmetic right shift: the vacated bits are filled with the sign bit, unlike uint256's
 // logical shift_right. count is already reduced to [0, 256) by the caller, exactly as for
 // uint256's shift helpers
-BOOST_INT256_HOST_DEVICE constexpr int256 shift_right_signed(const int256& value, const unsigned count) noexcept
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr int256 shift_right_signed(const int256& value, const unsigned count) noexcept
 {
     BOOST_INT256_ASSERT_MSG(count < 256U, "Shift count is out of range");
+
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_SHIFT)
+
+    const auto words {i256_shr_words(value.words[0], value.words[1], value.words[2], value.words[3], count)};
+    return from_words(words.w3, words.w2, words.w1, words.w0);
+
+    #else
 
     const auto fill {static_cast<std::uint64_t>(value.signed_high() >> 63)};
     const auto word_shift {count >> 6U};
@@ -5182,6 +5689,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 shift_right_signed(const int256& value
         default:
             return from_words(fill, fill, fill, static_cast<std::uint64_t>(value.signed_high() >> bit_shift));
     }
+
+    #endif
 }
 
 } // namespace detail
@@ -6087,12 +6596,26 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator>>=(const Integer rhs) n
 // Increment and Decrement Operators
 //=====================================
 
-// Ripple with early exit, direct on this object's own words: going through
-// to_unsigned_bits/uint256's own ++/to_signed_bits measured worse on the perf-parity asm
-// pass (the indirection lost the branchy early-exit shape uint256's version compiles to,
-// landing on a larger branch-free select chain instead)
+// Direct on this object's own words: going through to_unsigned_bits/uint256's own ++
+// measured worse on the perf-parity asm pass. On x86-64 the branch-free form matches
+// uint256 so loops can vectorize; elsewhere the early-exit ripple is kept
 BOOST_INT256_HOST_DEVICE constexpr int256& int256::operator++() noexcept
 {
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto n0 {words[0] + UINT64_C(1)};
+    const auto c0 {static_cast<std::uint64_t>(n0 == UINT64_C(0))};
+    const auto n1 {words[1] + c0};
+    const auto c1 {static_cast<std::uint64_t>(n1 < c0)};
+    const auto n2 {words[2] + c1};
+    const auto c2 {static_cast<std::uint64_t>(n2 < c1)};
+    words[0] = n0;
+    words[1] = n1;
+    words[2] = n2;
+    words[3] += c2;
+
+    #else
+
     if (++words[0] == UINT64_C(0))
     {
         if (++words[1] == UINT64_C(0))
@@ -6103,6 +6626,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256& int256::operator++() noexcept
             }
         }
     }
+
+    #endif
 
     return *this;
 }
@@ -6116,6 +6641,21 @@ BOOST_INT256_HOST_DEVICE constexpr int256 int256::operator++(int) noexcept
 
 BOOST_INT256_HOST_DEVICE constexpr int256& int256::operator--() noexcept
 {
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto n0 {words[0] - UINT64_C(1)};
+    const auto b0 {static_cast<std::uint64_t>(words[0] == UINT64_C(0))};
+    const auto n1 {words[1] - b0};
+    const auto b1 {static_cast<std::uint64_t>(n1 > words[1])};
+    const auto n2 {words[2] - b1};
+    const auto b2 {static_cast<std::uint64_t>(n2 > words[2])};
+    words[0] = n0;
+    words[1] = n1;
+    words[2] = n2;
+    words[3] -= b2;
+
+    #else
+
     if (--words[0] == UINT64_MAX)
     {
         if (--words[1] == UINT64_MAX)
@@ -6126,6 +6666,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256& int256::operator--() noexcept
             }
         }
     }
+
+    #endif
 
     return *this;
 }
