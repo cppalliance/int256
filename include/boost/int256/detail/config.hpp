@@ -278,6 +278,12 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 #  define BOOST_INT256_HAS_X86_64_MUL_ASM
 #endif
 
+// MSVC x64 schoolbook mul via _umul128 (or _mulx_u64 under /arch:AVX2) and the
+// add-with-carry intrinsic. Same exclusions as the other MSVC-only intrinsics.
+#if defined(_M_AMD64) && !defined(__GNUC__) && !defined(__CUDA_ARCH__) && !defined(__SYCL_DEVICE_ONLY__)
+#  define BOOST_INT256_HAS_MSVC_MUL
+#endif
+
 // The same operation through the MSVC intrinsic
 #if defined(_M_AMD64) && !defined(__GNUC__) && !defined(__clang__) && defined(_MSC_VER) && _MSC_VER >= 1920 && !defined(__CUDA_ARCH__)
 #  define BOOST_INT256_HAS_MSVC_UDIV128

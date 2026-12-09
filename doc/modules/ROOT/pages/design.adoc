@@ -50,7 +50,7 @@ Every operation has a portable implementation over the four words that is `const
 Faster paths are layered on top of it and are selected at compile time:
 
 * The compiler's built-in 128-bit type, where it exists, is used as the intermediate for the 64x64 to 128 bit products and the 128 by 64 bit division steps. It is never used as the storage representation. `BOOST_INT256_NO_BUILTIN_INT128` turns this off, which is also what the SYCL device pass does automatically because the device target has no such type.
-* On MSVC x64 the corresponding intrinsics are used instead: `_umul128`, `__umulh`, `_udiv128`, `_addcarry_u64`, and `_subborrow_u64`.
+* On MSVC x64 the corresponding intrinsics are used instead: `_umul128`, `__umulh`, `_udiv128`, `_addcarry_u64`, and `_subborrow_u64`. The truncated 256 by 256 bit product also uses a runtime schoolbook helper built from `_umul128` and `_addcarry_u64`, or `_mulx_u64` when `/arch:AVX2` is set.
 * On x86-64 with GCC or Clang a `divq` instruction provides the 128 by 64 bit division step, and a schoolbook sequence provides the truncated 256 by 256 bit product: `mulx` with `adcx`/`adc` when BMI2 (and ADX) are enabled at compile time, otherwise `mul`/`adc`.
 * On 32-bit targets, and anywhere else without a wide intermediate, the portable four-word paths run, with the 64 by 32 bit division chain replacing the 128 by 64 bit one.
 * Equality uses SSE2 or AVX2 where the target has it, loading through `std::memcpy`. `BOOST_INT256_NO_SIMD` turns that off.
@@ -62,7 +62,7 @@ The result is that a value computed at compile time and the same value computed 
 == Multiplication and Division
 
 Multiplication is 64-bit-word schoolbook: six full 64x64 to 128 bit products plus four low-half products, accumulated row by row so each partial product feeds a short add-with-carry chain.
-On x86-64 with GCC or Clang the same product set runs through a platform helper at run time (`mulx` under BMI2, with `adcx` when ADX is also enabled, otherwise `mul`/`adc`); constant evaluation keeps the portable row-by-row form.
+On x86-64 the same product set runs through a platform helper at run time: GCC or Clang use `mulx` under BMI2 (with `adcx` when ADX is also enabled) or else `mul`/`adc`, and MSVC uses `_umul128` with `_addcarry_u64` (or `_mulx_u64` under `/arch:AVX2`). Constant evaluation keeps the portable row-by-row form.
 
 Division dispatches on the number of significant words in the divisor:
 

@@ -312,6 +312,12 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 #  define BOOST_INT256_HAS_X86_64_MUL_ASM
 #endif
 
+// MSVC x64 schoolbook mul via _umul128 (or _mulx_u64 under /arch:AVX2) and the
+// add-with-carry intrinsic. Same exclusions as the other MSVC-only intrinsics.
+#if defined(_M_AMD64) && !defined(__GNUC__) && !defined(__CUDA_ARCH__) && !defined(__SYCL_DEVICE_ONLY__)
+#  define BOOST_INT256_HAS_MSVC_MUL
+#endif
+
 // The same operation through the MSVC intrinsic
 #if defined(_M_AMD64) && !defined(__GNUC__) && !defined(__clang__) && defined(_MSC_VER) && _MSC_VER >= 1920 && !defined(__CUDA_ARCH__)
 #  define BOOST_INT256_HAS_MSVC_UDIV128
@@ -1544,14 +1550,13 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t umul(
     return a * b;
 }
 
-#if defined(BOOST_INT256_HAS_X86_64_MUL_ASM)
+#if defined(BOOST_INT256_HAS_X86_64_MUL_ASM) || defined(BOOST_INT256_HAS_MSVC_MUL)
 
-#if defined(__BMI2__)
+// Intrinsic schoolbook: GNU BMI2 (_mulx_u64), MSVC under /arch:AVX2 (_mulx_u64; BMI2
+// comes with AVX2 there), or MSVC baseline (_umul128). Carry uses the platform
+// add-with-carry intrinsic. Same ten limb products as the portable path.
+#if (defined(BOOST_INT256_HAS_X86_64_MUL_ASM) && defined(__BMI2__)) || defined(BOOST_INT256_HAS_MSVC_MUL)
 
-// BMI2 (and ADX when present): same ten limb products as the portable path, with
-// mulx for every 64x64->128 step. ADCX is used when __ADX__ is set; otherwise ADC.
-// Intrinsics keep register allocation with the compiler, which avoids the pressure
-// that a dual-chain adcx/adox asm block hits on this width.
 BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::uint64_t a1,
                                              const std::uint64_t a2, const std::uint64_t a3,
                                              const std::uint64_t b0, const std::uint64_t b1,
@@ -1559,6 +1564,12 @@ BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::
                                              std::uint64_t& r0, std::uint64_t& r1,
                                              std::uint64_t& r2, std::uint64_t& r3) noexcept
 {
+    #if defined(__BMI2__) || (defined(BOOST_INT256_HAS_MSVC_MUL) && defined(__AVX2__))
+    #  define BOOST_INT256_MUL64(a, b, hi) _mulx_u64((a), (b), (hi))
+    #else
+    #  define BOOST_INT256_MUL64(a, b, hi) _umul128((a), (b), (hi))
+    #endif
+
     #if defined(__ADX__)
     #  define BOOST_INT256_MUL_ADC(cin, a, b, out) _addcarryx_u64((cin), (a), (b), (out))
     #else
@@ -1573,40 +1584,40 @@ BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::
     unsigned long long t3 {};
     unsigned char c {};
 
-    t0 = _mulx_u64(a0, b0, &hi);
+    t0 = BOOST_INT256_MUL64(a0, b0, &hi);
     t1 = hi;
 
-    lo = _mulx_u64(a1, b0, &hi);
+    lo = BOOST_INT256_MUL64(a1, b0, &hi);
     c = BOOST_INT256_MUL_ADC(0, t1, lo, &t1);
     c = BOOST_INT256_MUL_ADC(c, 0, hi, &t2);
 
-    lo = _mulx_u64(a2, b0, &hi);
+    lo = BOOST_INT256_MUL64(a2, b0, &hi);
     c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
     c = BOOST_INT256_MUL_ADC(c, 0, hi, &t3);
 
-    lo = _mulx_u64(a3, b0, &hi);
+    lo = BOOST_INT256_MUL64(a3, b0, &hi);
     (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
 
-    lo = _mulx_u64(a0, b1, &hi);
+    lo = BOOST_INT256_MUL64(a0, b1, &hi);
     c = BOOST_INT256_MUL_ADC(0, t1, lo, &t1);
     c = BOOST_INT256_MUL_ADC(c, t2, hi, &t2);
     (void)BOOST_INT256_MUL_ADC(c, t3, 0, &t3);
 
-    lo = _mulx_u64(a1, b1, &hi);
+    lo = BOOST_INT256_MUL64(a1, b1, &hi);
     c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
     (void)BOOST_INT256_MUL_ADC(c, t3, hi, &t3);
 
-    lo = _mulx_u64(a2, b1, &hi);
+    lo = BOOST_INT256_MUL64(a2, b1, &hi);
     (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
 
-    lo = _mulx_u64(a0, b2, &hi);
+    lo = BOOST_INT256_MUL64(a0, b2, &hi);
     c = BOOST_INT256_MUL_ADC(0, t2, lo, &t2);
     (void)BOOST_INT256_MUL_ADC(c, t3, hi, &t3);
 
-    lo = _mulx_u64(a1, b2, &hi);
+    lo = BOOST_INT256_MUL64(a1, b2, &hi);
     (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
 
-    lo = _mulx_u64(a0, b3, &hi);
+    lo = BOOST_INT256_MUL64(a0, b3, &hi);
     (void)BOOST_INT256_MUL_ADC(0, t3, lo, &t3);
 
     r0 = t0;
@@ -1614,10 +1625,11 @@ BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::
     r2 = t2;
     r3 = t3;
 
+    #undef BOOST_INT256_MUL64
     #undef BOOST_INT256_MUL_ADC
 }
 
-#else
+#elif defined(BOOST_INT256_HAS_X86_64_MUL_ASM)
 
 // Inline asm cannot appear in a constexpr function body before C++20, so the baseline
 // x86-64 schoolbook mul is wrapped in a non-constexpr helper. mul/adc keeps carries in
@@ -1686,9 +1698,9 @@ BOOST_INT256_FORCE_INLINE void mul_words_asm(const std::uint64_t a0, const std::
     );
 }
 
-#endif // __BMI2__
+#endif // intrinsic vs GNU asm
 
-#endif // BOOST_INT256_HAS_X86_64_MUL_ASM
+#endif // BOOST_INT256_HAS_X86_64_MUL_ASM || BOOST_INT256_HAS_MSVC_MUL
 
 // The word functions are templates so that this header does not need the complete
 // definition of uint256; T is deduced as uint256 at every call site
@@ -1708,7 +1720,7 @@ BOOST_INT256_HOST_DEVICE constexpr T mul_words(const T& lhs, const T& rhs) noexc
     const auto b2 {rhs.words[2]};
     const auto b3 {rhs.words[3]};
 
-    #if defined(BOOST_INT256_HAS_X86_64_MUL_ASM) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+    #if (defined(BOOST_INT256_HAS_X86_64_MUL_ASM) || defined(BOOST_INT256_HAS_MSVC_MUL)) && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(a0))
     {
