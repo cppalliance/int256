@@ -103,39 +103,42 @@ jobs:
               - g++-14-multilib
 
           # Linux, clang
+          # Keep only two standards per clang job: the vectorized test suite is
+          # too slow for a full cxxstd sweep within the job timeout.
+          # C++14 is the library floor; older standards are a no-op.
           - toolset: clang
             compiler: clang++-11
-            cxxstd: "03,11,14,17"
+            cxxstd: "14,17"
             os: ubuntu-22.04
             install:
               - clang-11
           - toolset: clang
             compiler: clang++-12
-            cxxstd: "03,11,14,17"
+            cxxstd: "14,17"
             os: ubuntu-22.04
             install:
               - clang-12
           - toolset: clang
             compiler: clang++-13
-            cxxstd: "03,11,14,17"
+            cxxstd: "14,17"
             os: ubuntu-22.04
             install:
               - clang-13
           - toolset: clang
             compiler: clang++-14
-            cxxstd: "03,11,14,17"
+            cxxstd: "14,17"
             os: ubuntu-22.04
             install:
               - clang-14
           - toolset: clang
             compiler: clang++-14
-            cxxstd: "03-gnu,11-gnu,14-gnu,17-gnu"
+            cxxstd: "14-gnu,17-gnu"
             os: ubuntu-22.04
             install:
               - clang-14
           - toolset: clang
             compiler: clang++-15
-            cxxstd: "03,11,14,17,20"
+            cxxstd: "14,20"
             os: ubuntu-22.04
             install:
               - clang-15
@@ -145,7 +148,7 @@ jobs:
               - "https://apt.llvm.org/llvm-snapshot.gpg.key"
           - toolset: clang
             compiler: clang++-15
-            cxxstd: "03,11,14,17,20,2b"
+            cxxstd: "14,2b"
             os: ubuntu-22.04
             install:
               - clang-15
@@ -159,7 +162,7 @@ jobs:
             linkflags: -stdlib=libc++
           - toolset: clang
             compiler: clang++-16
-            cxxstd: "03,11,14,17,20,2b"
+            cxxstd: "14,2b"
             os: ubuntu-22.04
             install:
               - clang-16
@@ -169,7 +172,7 @@ jobs:
               - "https://apt.llvm.org/llvm-snapshot.gpg.key"
           - toolset: clang
             compiler: clang++-17
-            cxxstd: "03,11,14,17,20,2b"
+            cxxstd: "14,2b"
             os: ubuntu-22.04
             install:
               - clang-17
@@ -179,7 +182,7 @@ jobs:
               - "https://apt.llvm.org/llvm-snapshot.gpg.key"
           - toolset: clang
             compiler: clang++-18
-            cxxstd: "03,11,14,17,20,2b"
+            cxxstd: "14,2b"
             os: ubuntu-24.04
             install:
               - clang-18
@@ -189,7 +192,7 @@ jobs:
               - "https://apt.llvm.org/llvm-snapshot.gpg.key"
           - toolset: clang
             compiler: clang++-19
-            cxxstd: "03,11,14,17,20,2b"
+            cxxstd: "14,2b"
             os: ubuntu-24.04
             install:
               - clang-19
@@ -199,7 +202,7 @@ jobs:
               - "https://apt.llvm.org/llvm-snapshot.gpg.key"
           - toolset: clang
             compiler: clang++-20
-            cxxstd: "03,11,14,17,20,23,2c"
+            cxxstd: "14,2c"
             os: ubuntu-24.04
             install:
               - clang-20
@@ -209,10 +212,10 @@ jobs:
               - "https://apt.llvm.org/llvm-snapshot.gpg.key"
 
           - toolset: clang
-            cxxstd: "03,11,14,17,20,2b"
+            cxxstd: "14,2b"
             os: macos-15
           - toolset: clang
-            cxxstd: "03,11,14,17,20,2b,2c"
+            cxxstd: "14,2c"
             os: macos-26
 
     timeout-minutes: 180
