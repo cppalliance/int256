@@ -645,7 +645,10 @@ BOOST_INT256_HOST_DEVICE constexpr int256::int256(Float f) noexcept
     }
 
     const bool negative {f < Float{0}};
-    const uint256 magnitude {negative ? -f : f};
+
+    // Clang 5 rejects a const result here: it treats the words written by
+    // uint256's constexpr constructor as const and the initialization fails.
+    uint256 magnitude {negative ? -f : f};
     constexpr uint256 two_255 {UINT64_C(0x8000000000000000), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
 
     if (negative)

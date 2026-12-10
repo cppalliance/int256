@@ -42,7 +42,10 @@ local linux_pipeline(name, image, environment, packages = "", sources = [], arch
                 'curl -sSL --retry 5 https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/llvm-snapshot.gpg',
             ] +
             (if sources != [] then [ ('apt-add-repository "' + source + '"') for source in sources ] else []) +
-            (if packages != "" then [ 'apt-get update', 'apt-get -y install ' + packages ] else []) +
+            (if packages != "" then [
+                'n=0; until apt-get update; do n=$((n+1)); [ "$n" -ge 5 ] && exit 1; sleep 5; done',
+                'apt-get -y install ' + packages,
+            ] else []) +
             [
                 'export LIBRARY=' + library,
                 './.drone/drone.sh',
@@ -255,10 +258,13 @@ local windows_pipeline(name, image, environment, arch = "amd64") =
         "g++-14-multilib",
     ),
 
+    # 32-bit ASan of the full standard matrix exceeds the 3 hour job limit.
+    # C++14 is the library floor; C++17 covers the constexpr evaluator that
+    # diverges from it. The 64-bit ASan job still runs every standard.
     linux_pipeline(
         "Linux 24.04 GCC 14 32 ASAN",
         "cppalliance/droneubuntu2404:1",
-        { TOOLSET: 'gcc', COMPILER: 'g++-14', CXXSTD: '03,11,14,17,20,23', ADDRMD: '32', CXXFLAGS: "-fexcess-precision=fast" } + asan,
+        { TOOLSET: 'gcc', COMPILER: 'g++-14', CXXSTD: '14,17', ADDRMD: '32', CXXFLAGS: "-fexcess-precision=fast" } + asan,
         "g++-14-multilib",
     ),
 
