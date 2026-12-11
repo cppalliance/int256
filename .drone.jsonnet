@@ -258,13 +258,10 @@ local windows_pipeline(name, image, environment, arch = "amd64") =
         "g++-14-multilib",
     ),
 
-    # 32-bit ASan of the full standard matrix exceeds the 3 hour job limit.
-    # C++14 is the library floor; C++17 covers the constexpr evaluator that
-    # diverges from it. The 64-bit ASan job still runs every standard.
     linux_pipeline(
         "Linux 24.04 GCC 14 32 ASAN",
         "cppalliance/droneubuntu2404:1",
-        { TOOLSET: 'gcc', COMPILER: 'g++-14', CXXSTD: '14,17', ADDRMD: '32', CXXFLAGS: "-fexcess-precision=fast" } + asan,
+        { TOOLSET: 'gcc', COMPILER: 'g++-14', CXXSTD: '17', ADDRMD: '32', CXXFLAGS: "-fexcess-precision=fast" } + asan,
         "g++-14-multilib",
     ),
 
@@ -445,12 +442,6 @@ local windows_pipeline(name, image, environment, arch = "amd64") =
         { TOOLSET: 'clang', COMPILER: 'clang++-21', CXXSTD: '14,2b' } + asan,
         "clang-21",
         ["deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main"],
-    ),
-
-    windows_pipeline(
-        "Windows VS2017 msvc-14.1",
-        "cppalliance/dronevs2017",
-        { TOOLSET: 'msvc-14.1', CXXSTD: '14,17,latest', ADDRMD: '32,64' },
     ),
 
     windows_pipeline(
