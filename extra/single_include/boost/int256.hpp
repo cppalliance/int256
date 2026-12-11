@@ -5748,7 +5748,10 @@ BOOST_INT256_HOST_DEVICE constexpr int256::int256(Float f) noexcept
     }
 
     const bool negative {f < Float{0}};
-    const uint256 magnitude {negative ? -f : f};
+
+    // Clang 5 rejects a const result here: it treats the words written by
+    // uint256's constexpr constructor as const and the initialization fails.
+    uint256 magnitude {negative ? -f : f};
     constexpr uint256 two_255 {UINT64_C(0x8000000000000000), UINT64_C(0), UINT64_C(0), UINT64_C(0)};
 
     if (negative)
@@ -8867,6 +8870,20 @@ namespace detail {
 
 namespace impl {
 
+// if constexpr in these constexpr parsers crashes MSVC 2017 (C1001).
+// Both arms are well-formed, so a plain if matches the C++14 path.
+// The warning push covers the constant-condition diagnostic.
+#if defined(_MSC_VER) && _MSC_VER < 1920
+#  define BOOST_INT256_FROM_CHARS_IF(cond) \
+       __pragma(warning(push)) \
+       __pragma(warning(disable:4127)) \
+       if (cond)
+#  define BOOST_INT256_FROM_CHARS_IF_END __pragma(warning(pop))
+#else
+#  define BOOST_INT256_FROM_CHARS_IF(cond) BOOST_INT256_IF_CONSTEXPR (cond)
+#  define BOOST_INT256_FROM_CHARS_IF_END
+#endif
+
 #if !defined(BOOST_INT256_HAS_GPU_SUPPORT)
 
 BOOST_INT256_INLINE_CONSTEXPR unsigned char uchar_values[] =
@@ -8950,7 +8967,7 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
     static_cast<void>(is_negative);
     auto next {first};
 
-    BOOST_INT256_IF_CONSTEXPR (std::numeric_limits<Integer>::is_signed)
+    BOOST_INT256_FROM_CHARS_IF (std::numeric_limits<Integer>::is_signed)
     {
         if (*next == '-')
         {
@@ -8977,6 +8994,7 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
         overflow_value = (std::numeric_limits<Unsigned_Integer>::max)();
         max_digit = (std::numeric_limits<Unsigned_Integer>::max)();
     }
+    BOOST_INT256_FROM_CHARS_IF_END
 
     overflow_value /= unsigned_base;
     max_digit %= unsigned_base;
@@ -9010,7 +9028,7 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
         const auto raw_digit {digit_from_char(*next)};
 
         // When parsing a user-defined literal skip the digit separator ' (marked as 254)
-        BOOST_INT256_IF_CONSTEXPR (is_literal_parse)
+        BOOST_INT256_FROM_CHARS_IF (is_literal_parse)
         {
             if (raw_digit == 254)
             {
@@ -9018,6 +9036,7 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
                 continue;
             }
         }
+        BOOST_INT256_FROM_CHARS_IF_END
 
         const auto current_digit {static_cast<Unsigned_Integer>(raw_digit)};
 
@@ -9035,7 +9054,7 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
         const auto raw_digit {digit_from_char(*next)};
 
         // When parsing a user-defined literal skip the digit separator ' (marked as 254)
-        BOOST_INT256_IF_CONSTEXPR (is_literal_parse)
+        BOOST_INT256_FROM_CHARS_IF (is_literal_parse)
         {
             if (raw_digit == 254)
             {
@@ -9043,6 +9062,7 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
                 continue;
             }
         }
+        BOOST_INT256_FROM_CHARS_IF_END
 
         const auto current_digit {static_cast<Unsigned_Integer>(raw_digit)};
 
@@ -9079,13 +9099,14 @@ BOOST_INT256_HOST_DEVICE constexpr int from_chars_integer_impl(const char* first
     {
         value = static_cast<Integer>(result);
 
-        BOOST_INT256_IF_CONSTEXPR (std::numeric_limits<Integer>::is_signed)
+        BOOST_INT256_FROM_CHARS_IF (std::numeric_limits<Integer>::is_signed)
         {
             if (is_negative)
             {
                 value = static_cast<Integer>(-(static_cast<Unsigned_Integer>(value)));
             }
         }
+        BOOST_INT256_FROM_CHARS_IF_END
     }
 
     // This value will be negative to differentiate from errno values
@@ -9235,7 +9256,7 @@ BOOST_INT256_HOST_DEVICE constexpr Integer parse_literal(const char* first, cons
     // to X_i256, so X alone reaches this function), and only the string/macro forms
     // pass a '-' through as part of the character sequence, so the bound tightens here:
     // at most max() with no sign, or 2^255 (one more, min()'s magnitude) with one
-    BOOST_INT256_IF_CONSTEXPR (std::numeric_limits<Integer>::is_signed)
+    BOOST_INT256_FROM_CHARS_IF (std::numeric_limits<Integer>::is_signed)
     {
         const uint256 limit {negative ? static_cast<uint256>((std::numeric_limits<Integer>::max)()) + UINT64_C(1)
                                        : static_cast<uint256>((std::numeric_limits<Integer>::max)())};
@@ -9245,12 +9266,13 @@ BOOST_INT256_HOST_DEVICE constexpr Integer parse_literal(const char* first, cons
             BOOST_INT256_REJECT_LITERAL(parse_literal_out_of_range);
         }
     }
+    BOOST_INT256_FROM_CHARS_IF_END
 
     value = static_cast<Integer>(magnitude);
 
     if (negative)
     {
-        BOOST_INT256_IF_CONSTEXPR (std::numeric_limits<Integer>::is_signed)
+        BOOST_INT256_FROM_CHARS_IF (std::numeric_limits<Integer>::is_signed)
         {
             value = static_cast<Integer>(-value);
         }
@@ -9260,6 +9282,7 @@ BOOST_INT256_HOST_DEVICE constexpr Integer parse_literal(const char* first, cons
             // unsigned target is rejected rather than assumed impossible
             BOOST_INT256_REJECT_LITERAL(parse_invalid_literal);
         }
+        BOOST_INT256_FROM_CHARS_IF_END
     }
 
     return value;
@@ -9270,6 +9293,8 @@ BOOST_INT256_HOST_DEVICE constexpr Integer parse_literal(const char* first, cons
 } // namespace boost
 
 #undef BOOST_INT256_REJECT_LITERAL
+#undef BOOST_INT256_FROM_CHARS_IF
+#undef BOOST_INT256_FROM_CHARS_IF_END
 
 #endif // BOOST_INT256_DETAIL_MINI_FROM_CHARS_HPP
 // ===== END boost/int256/detail/mini_from_chars.hpp =====
