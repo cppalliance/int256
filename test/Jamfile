@@ -44,6 +44,14 @@ project : requirements
     <toolset>clang:<warnings-as-errors>on
     <toolset>gcc:<warnings-as-errors>on
 
+    # MSVC 2017 with warnings as errors rejects the well-defined wrap of a
+    # uint64 limb (C4307), unary minus of an unsigned magnitude (C4146), and
+    # constant conditions such as a pointer-width check (C4127). Newer MSVC
+    # does not diagnose these.
+    <toolset>msvc:<cxxflags>/wd4307
+    <toolset>msvc:<cxxflags>/wd4146
+    <toolset>msvc:<cxxflags>/wd4127
+
     # The b2 sanitizer features only add -fsanitize flags; define the macros the
     # tests use to skip checks that intentionally exercise UB (e.g. shift tests).
     <undefined-sanitizer>on:<define>UBSAN=1
@@ -57,6 +65,8 @@ project : requirements
 run quick.cpp ;
 
 run test_layout.cpp ;
+run test_shift_words.cpp ;
+run test_inc_dec_words.cpp ;
 run test_u256.cpp ;
 run test_u256_vs_multiprecision.cpp ;
 run test_limits_u256.cpp ;

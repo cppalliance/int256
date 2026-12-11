@@ -122,7 +122,10 @@ void check_conversions(const W& x, const T v)
     const T round_trip = direct;
     BOOST_TEST(round_trip == v);
 
-    #if !defined(_MSC_VER) && (__cplusplus >= 201703L)
+    // Clang 5 reports this static_cast as ambiguous between the conversion
+    // operator and the builtin 128-bit constructors. Copy initialization
+    // above is the spelling Clang 5 accepts.
+    #if !defined(_MSC_VER) && (__cplusplus >= 201703L) && !(defined(__clang_major__) && __clang_major__ < 6)
     BOOST_TEST(static_cast<T>(x) == narrow<T>(x));
     #endif
 }

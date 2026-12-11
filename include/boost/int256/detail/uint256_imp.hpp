@@ -11,6 +11,7 @@
 #include <boost/int256/detail/constants.hpp>
 #include <boost/int256/detail/clz.hpp>
 #include <boost/int256/detail/common_add.hpp>
+#include <boost/int256/detail/common_shift.hpp>
 #include <boost/int256/detail/common_mul.hpp>
 #include <boost/int256/detail/common_div.hpp>
 #include <boost/int256/detail/float_conversion.hpp>
@@ -371,9 +372,16 @@ BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr std::uint64_t upper
 // A shift by a negative amount or by an amount of 256 or more is undefined behavior,
 // exactly as for the built-in shift operators, so the count arrives here already
 // reduced to an unsigned value below 256
-BOOST_INT256_HOST_DEVICE constexpr uint256 shift_left(const uint256& value, const unsigned count) noexcept
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr uint256 shift_left(const uint256& value, const unsigned count) noexcept
 {
     BOOST_INT256_ASSERT_MSG(count < 256U, "Shift count is out of range");
+
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_SHIFT)
+
+    const auto words {u256_shl_words(value.words[0], value.words[1], value.words[2], value.words[3], count)};
+    return uint256{words.w3, words.w2, words.w1, words.w0};
+
+    #else
 
     const auto word_shift {count >> 6U};
     const auto bit_shift {count & 63U};
@@ -416,11 +424,20 @@ BOOST_INT256_HOST_DEVICE constexpr uint256 shift_left(const uint256& value, cons
         default:
             return uint256{value.words[0] << bit_shift, UINT64_C(0), UINT64_C(0), UINT64_C(0)};
     }
+
+    #endif
 }
 
-BOOST_INT256_HOST_DEVICE constexpr uint256 shift_right(const uint256& value, const unsigned count) noexcept
+BOOST_INT256_HOST_DEVICE BOOST_INT256_FORCE_INLINE constexpr uint256 shift_right(const uint256& value, const unsigned count) noexcept
 {
     BOOST_INT256_ASSERT_MSG(count < 256U, "Shift count is out of range");
+
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_SHIFT)
+
+    const auto words {u256_shr_words(value.words[0], value.words[1], value.words[2], value.words[3], count)};
+    return uint256{words.w3, words.w2, words.w1, words.w0};
+
+    #else
 
     const auto word_shift {count >> 6U};
     const auto bit_shift {count & 63U};
@@ -462,6 +479,8 @@ BOOST_INT256_HOST_DEVICE constexpr uint256 shift_right(const uint256& value, con
         default:
             return uint256{UINT64_C(0), UINT64_C(0), UINT64_C(0), value.words[3] >> bit_shift};
     }
+
+    #endif
 }
 
 } // namespace detail
@@ -1414,6 +1433,23 @@ BOOST_INT256_HOST_DEVICE inline uint256& uint256::operator>>=(const Integer rhs)
 
 BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator++() noexcept
 {
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    // Branch-free carry: the nested early-exit form stays scalar in loops, while this
+    // spelling vectorizes and still emits add/adc for a single value
+    const auto n0 {words[0] + UINT64_C(1)};
+    const auto c0 {static_cast<std::uint64_t>(n0 == UINT64_C(0))};
+    const auto n1 {words[1] + c0};
+    const auto c1 {static_cast<std::uint64_t>(n1 < c0)};
+    const auto n2 {words[2] + c1};
+    const auto c2 {static_cast<std::uint64_t>(n2 < c1)};
+    words[0] = n0;
+    words[1] = n1;
+    words[2] = n2;
+    words[3] += c2;
+
+    #else
+
     if (++words[0] == UINT64_C(0))
     {
         if (++words[1] == UINT64_C(0))
@@ -1424,6 +1460,8 @@ BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator++() noexcept
             }
         }
     }
+
+    #endif
 
     return *this;
 }
@@ -1437,6 +1475,21 @@ BOOST_INT256_HOST_DEVICE constexpr uint256 uint256::operator++(int) noexcept
 
 BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator--() noexcept
 {
+    #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
+
+    const auto n0 {words[0] - UINT64_C(1)};
+    const auto b0 {static_cast<std::uint64_t>(words[0] == UINT64_C(0))};
+    const auto n1 {words[1] - b0};
+    const auto b1 {static_cast<std::uint64_t>(n1 > words[1])};
+    const auto n2 {words[2] - b1};
+    const auto b2 {static_cast<std::uint64_t>(n2 > words[2])};
+    words[0] = n0;
+    words[1] = n1;
+    words[2] = n2;
+    words[3] -= b2;
+
+    #else
+
     if (--words[0] == UINT64_MAX)
     {
         if (--words[1] == UINT64_MAX)
@@ -1447,6 +1500,8 @@ BOOST_INT256_HOST_DEVICE constexpr uint256& uint256::operator--() noexcept
             }
         }
     }
+
+    #endif
 
     return *this;
 }
