@@ -674,11 +674,15 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const in
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const int256& value) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(value, detail::size_negate(value))
+
     return detail::to_signed_bits(-detail::to_unsigned_bits(value));
 }
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator~(const int256& value) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(value, detail::size_not(value))
+
     return detail::to_signed_bits(~detail::to_unsigned_bits(value));
 }
 
@@ -722,6 +726,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator~(const in
 // scalar loads and a shuffle on x86-64 instead of the clean vector load below
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr bool operator==(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<false>(lhs, rhs) == 0)
+
     #if defined(BOOST_INT256_HAS_AVX2)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
@@ -802,6 +808,8 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(==, bool)
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr bool operator!=(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<false>(lhs, rhs) != 0)
+
     #if defined(BOOST_INT256_HAS_AVX2)
 
     if (!BOOST_INT256_IS_CONSTANT_EVALUATED(lhs.words[0]))
@@ -884,6 +892,8 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(!=, bool)
 // chain that uint256 already has, so this is the same instruction sequence plus two xors
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr bool operator<(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<true>(lhs, rhs) < 0)
+
     constexpr std::uint64_t sign_bit {UINT64_C(0x8000000000000000)};
     const uint256 lu {lhs.words[3] ^ sign_bit, lhs.words[2], lhs.words[1], lhs.words[0]};
     const uint256 ru {rhs.words[3] ^ sign_bit, rhs.words[2], rhs.words[1], rhs.words[0]};
@@ -929,6 +939,8 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(<, bool)
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr bool operator<=(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<true>(lhs, rhs) <= 0)
+
     return !(rhs < lhs);
 }
 
@@ -968,6 +980,8 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(<=, bool)
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr bool operator>(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<true>(lhs, rhs) > 0)
+
     return rhs < lhs;
 }
 
@@ -1009,6 +1023,8 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(>, bool)
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr bool operator>=(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<true>(lhs, rhs) >= 0)
+
     return !(lhs < rhs);
 }
 
@@ -1050,6 +1066,8 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(>=, bool)
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr std::strong_ordering operator<=>(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_compare<true>(lhs, rhs) <=> 0)
+
     if (lhs < rhs)
     {
         return std::strong_ordering::less;
@@ -1144,12 +1162,16 @@ BOOST_INT256_DETAIL_I256_BUILTIN128_BINARY_OP(<=>, std::strong_ordering)
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator|(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise<'|'>(lhs, rhs))
+
     return detail::to_signed_bits(detail::to_unsigned_bits(lhs) | detail::to_unsigned_bits(rhs));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator|(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise_scalar<'|'>(lhs, rhs))
+
     const auto fill {rhs < 0 ? UINT64_MAX : UINT64_C(0)};
     return detail::from_words(lhs.words[3] | fill, lhs.words[2] | fill, lhs.words[1] | fill, lhs.words[0] | static_cast<std::uint64_t>(rhs));
 }
@@ -1157,18 +1179,24 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator|(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator|(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_bitwise_scalar<'|'>(rhs, lhs))
+
     return rhs | lhs;
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator|(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise_scalar<'|'>(lhs, rhs))
+
     return detail::from_words(lhs.words[3], lhs.words[2], lhs.words[1], lhs.words[0] | static_cast<std::uint64_t>(rhs));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator|(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_bitwise_scalar<'|'>(rhs, lhs))
+
     return rhs | lhs;
 }
 
@@ -1206,12 +1234,16 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator|=(const Integer rhs) no
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator&(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise<'&'>(lhs, rhs))
+
     return detail::to_signed_bits(detail::to_unsigned_bits(lhs) & detail::to_unsigned_bits(rhs));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator&(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise_scalar<'&'>(lhs, rhs))
+
     const auto fill {rhs < 0 ? UINT64_MAX : UINT64_C(0)};
     return detail::from_words(lhs.words[3] & fill, lhs.words[2] & fill, lhs.words[1] & fill, lhs.words[0] & static_cast<std::uint64_t>(rhs));
 }
@@ -1219,18 +1251,24 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator&(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator&(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_bitwise_scalar<'&'>(rhs, lhs))
+
     return rhs & lhs;
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator&(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise_scalar<'&'>(lhs, rhs))
+
     return detail::from_words(UINT64_C(0), UINT64_C(0), UINT64_C(0), lhs.words[0] & static_cast<std::uint64_t>(rhs));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator&(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_bitwise_scalar<'&'>(rhs, lhs))
+
     return rhs & lhs;
 }
 
@@ -1268,12 +1306,16 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator&=(const Integer rhs) no
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator^(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise<'^'>(lhs, rhs))
+
     return detail::to_signed_bits(detail::to_unsigned_bits(lhs) ^ detail::to_unsigned_bits(rhs));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator^(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise_scalar<'^'>(lhs, rhs))
+
     const auto fill {rhs < 0 ? UINT64_MAX : UINT64_C(0)};
     return detail::from_words(lhs.words[3] ^ fill, lhs.words[2] ^ fill, lhs.words[1] ^ fill, lhs.words[0] ^ static_cast<std::uint64_t>(rhs));
 }
@@ -1281,18 +1323,24 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator^(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator^(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_bitwise_scalar<'^'>(rhs, lhs))
+
     return rhs ^ lhs;
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator^(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_bitwise_scalar<'^'>(lhs, rhs))
+
     return detail::from_words(lhs.words[3], lhs.words[2], lhs.words[1], lhs.words[0] ^ static_cast<std::uint64_t>(rhs));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator^(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_bitwise_scalar<'^'>(rhs, lhs))
+
     return rhs ^ lhs;
 }
 
@@ -1332,11 +1380,15 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator^=(const Integer rhs) no
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator<<(const int256& lhs, const Integer rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_shift<true, false>(lhs, rhs))
+
     return detail::shift_left(lhs, static_cast<unsigned>(rhs));
 }
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator<<(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_shift<true, false>(lhs, rhs.words[0]))
+
     return detail::shift_left(lhs, static_cast<unsigned>(rhs.words[0]));
 }
 
@@ -1425,11 +1477,15 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator<<=(const Integer rhs) n
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator>>(const int256& lhs, const Integer rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_shift<false, true>(lhs, rhs))
+
     return detail::shift_right_signed(lhs, static_cast<unsigned>(rhs));
 }
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator>>(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_shift<false, true>(lhs, rhs.words[0]))
+
     return detail::shift_right_signed(lhs, static_cast<unsigned>(rhs.words[0]));
 }
 
@@ -1513,6 +1569,8 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator>>=(const Integer rhs) n
 // uint256 so loops can vectorize; elsewhere the early-exit ripple is kept
 BOOST_INT256_HOST_DEVICE constexpr int256& int256::operator++() noexcept
 {
+    BOOST_INT256_SIZE_RETURN(*this, detail::size_step(*this, false))
+
     #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
 
     const auto n0 {words[0] + UINT64_C(1)};
@@ -1553,6 +1611,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 int256::operator++(int) noexcept
 
 BOOST_INT256_HOST_DEVICE constexpr int256& int256::operator--() noexcept
 {
+    BOOST_INT256_SIZE_RETURN(*this, detail::size_step(*this, true))
+
     #if defined(BOOST_INT256_HAS_VECTORIZABLE_ADD)
 
     const auto n0 {words[0] - UINT64_C(1)};
@@ -1599,6 +1659,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 int256::operator--(int) noexcept
 // same carry chain as uint256's own addition (see detail::add_words_signed above)
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_add(lhs, rhs))
+
     return detail::add_words_signed(lhs, rhs);
 }
 
@@ -1610,6 +1672,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const in
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_add(lhs, int256{rhs}))
+
     const auto lu {detail::to_unsigned_bits(lhs)};
     return detail::to_signed_bits(rhs < 0 ? detail::sub_words(lu, -static_cast<std::uint64_t>(rhs)) :
                                             detail::add_words(lu, static_cast<std::uint64_t>(rhs)));
@@ -1618,6 +1682,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_add(int256{lhs}, rhs))
+
     return rhs + lhs;
 }
 
@@ -1628,12 +1694,16 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const SignedInteger lhs, con
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_add(lhs, int256{rhs}))
+
     return detail::to_signed_bits(detail::add_words(detail::to_unsigned_bits(lhs), static_cast<std::uint64_t>(rhs)));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator+(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_add(int256{lhs}, rhs))
+
     return rhs + lhs;
 }
 
@@ -1671,6 +1741,8 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator+=(const Integer rhs) no
 
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_sub(lhs, rhs))
+
     return detail::to_signed_bits(detail::sub_words(detail::to_unsigned_bits(lhs), detail::to_unsigned_bits(rhs)));
 }
 
@@ -1682,6 +1754,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const in
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_sub(lhs, int256{rhs}))
+
     const auto lu {detail::to_unsigned_bits(lhs)};
     return detail::to_signed_bits(rhs < 0 ? detail::add_words(lu, -static_cast<std::uint64_t>(rhs)) :
                                             detail::sub_words(lu, static_cast<std::uint64_t>(rhs)));
@@ -1690,6 +1764,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_sub(int256{lhs}, rhs))
+
     return int256{lhs} - rhs;
 }
 
@@ -1700,12 +1776,16 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const SignedInteger lhs, con
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_sub(lhs, int256{rhs}))
+
     return detail::to_signed_bits(detail::sub_words(detail::to_unsigned_bits(lhs), static_cast<std::uint64_t>(rhs)));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator-(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_sub(int256{lhs}, rhs))
+
     return int256{lhs} - rhs;
 }
 
@@ -1747,6 +1827,8 @@ BOOST_INT256_HOST_DEVICE inline int256& int256::operator-=(const Integer rhs) no
 // earlier definition would see only builtin candidates and be ambiguous)
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 abs(const int256& value) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(value, detail::size_abs(value))
+
     const auto s {static_cast<std::uint64_t>(value.signed_high() >> 63)};
     const auto mask {detail::from_words(s, s, s, s)};
 
@@ -1761,6 +1843,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 abs(const int256& 
 // full int256 x int256 form runs on the bit image directly
 BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const int256& lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_mul(lhs, rhs))
+
     return detail::to_signed_bits(detail::mul_words(detail::to_unsigned_bits(lhs), detail::to_unsigned_bits(rhs)));
 }
 
@@ -1774,6 +1858,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const in
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_mul_scalar(lhs, rhs))
+
     const auto abs_rhs {rhs < 0 ? -static_cast<std::uint64_t>(rhs) : static_cast<std::uint64_t>(rhs)};
     const auto result {detail::mul_words(detail::to_unsigned_bits(lhs), abs_rhs)};
 
@@ -1783,6 +1869,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_mul_scalar(rhs, lhs))
+
     return rhs * lhs;
 }
 
@@ -1793,12 +1881,16 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const SignedInteger lhs, con
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_mul_scalar(lhs, rhs))
+
     return detail::to_signed_bits(detail::mul_words(detail::to_unsigned_bits(lhs), static_cast<std::uint64_t>(rhs)));
 }
 
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator*(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, detail::size_mul_scalar(rhs, lhs))
+
     return rhs * lhs;
 }
 
@@ -1853,6 +1945,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const in
         BOOST_INT256_UNREACHABLE;
     }
 
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_div<true>(lhs, rhs))
+
     const auto abs_lhs {detail::to_unsigned_bits(abs(lhs))};
     const auto abs_rhs {detail::to_unsigned_bits(abs(rhs))};
     const auto negative_res {(lhs.signed_high() < 0) != (rhs.signed_high() < 0)};
@@ -1881,6 +1975,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const in
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, lhs / int256{rhs})
+
     if (BOOST_INT256_UNLIKELY(rhs == 0U))
     {
         BOOST_INT256_UNREACHABLE;
@@ -1899,6 +1995,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const int256& lhs, const Uns
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, int256{lhs} / rhs)
+
     if (BOOST_INT256_UNLIKELY(rhs == 0))
     {
         BOOST_INT256_UNREACHABLE;
@@ -1925,6 +2023,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const UnsignedInteger lhs, c
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, lhs / int256{rhs})
+
     if (BOOST_INT256_UNLIKELY(rhs == 0))
     {
         BOOST_INT256_UNREACHABLE;
@@ -1944,6 +2044,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator/(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, int256{lhs} / rhs)
+
     if (BOOST_INT256_UNLIKELY(rhs == 0))
     {
         BOOST_INT256_UNREACHABLE;
@@ -2007,6 +2109,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const in
         BOOST_INT256_UNREACHABLE;
     }
 
+    BOOST_INT256_SIZE_RETURN(lhs, detail::size_mod<true>(lhs, rhs))
+
     const auto abs_lhs {detail::to_unsigned_bits(abs(lhs))};
     const auto abs_rhs {detail::to_unsigned_bits(abs(rhs))};
     const auto is_neg {lhs.signed_high() < 0};
@@ -2038,6 +2142,8 @@ BOOST_INT256_EXPORT BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const in
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const int256& lhs, const UnsignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, lhs % int256{rhs})
+
     if (BOOST_INT256_UNLIKELY(rhs == 0U))
     {
         BOOST_INT256_UNREACHABLE;
@@ -2058,6 +2164,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const int256& lhs, const Uns
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_UNSIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const UnsignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, int256{lhs} % rhs)
+
     if (BOOST_INT256_UNLIKELY(rhs == 0))
     {
         BOOST_INT256_UNREACHABLE;
@@ -2082,6 +2190,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const UnsignedInteger lhs, c
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const int256& lhs, const SignedInteger rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(lhs, lhs % int256{rhs})
+
     if (BOOST_INT256_UNLIKELY(rhs == 0))
     {
         BOOST_INT256_UNREACHABLE;
@@ -2101,6 +2211,8 @@ BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const int256& lhs, const Sig
 BOOST_INT256_EXPORT template <BOOST_INT256_DEFAULTED_SIGNED_INTEGER_CONCEPT>
 BOOST_INT256_HOST_DEVICE constexpr int256 operator%(const SignedInteger lhs, const int256& rhs) noexcept
 {
+    BOOST_INT256_SIZE_RETURN(rhs, int256{lhs} % rhs)
+
     if (BOOST_INT256_UNLIKELY(rhs == 0))
     {
         BOOST_INT256_UNREACHABLE;

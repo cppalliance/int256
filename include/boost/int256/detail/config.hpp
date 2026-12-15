@@ -214,6 +214,26 @@ BOOST_INT256_BUILTIN_CONSTEXPR std::_Unsigned128 builtin128_shl_u(const std::_Un
 #  define BOOST_INT256_FORCE_INLINE inline
 #endif
 
+#if defined(_MSC_VER)
+#  define BOOST_INT256_NO_INLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#  define BOOST_INT256_NO_INLINE __attribute__((noinline))
+#else
+#  define BOOST_INT256_NO_INLINE
+#endif
+
+// Favor code size over speed on targets that emulate 64-bit arithmetic in software, such as 8-bit AVR.
+// BOOST_INT256_NO_OPTIMIZE_FOR_SIZE opts back out of the automatic selection.
+#if defined(__AVR__) && !defined(BOOST_INT256_OPTIMIZE_FOR_SIZE) && !defined(BOOST_INT256_NO_OPTIMIZE_FOR_SIZE)
+#  define BOOST_INT256_OPTIMIZE_FOR_SIZE
+#endif
+
+// The compact routines work on the bytes of the objects at run time, which needs little-endian
+// storage and a way to recognize constant evaluation. Constant evaluation keeps the default code.
+#if defined(BOOST_INT256_OPTIMIZE_FOR_SIZE) && BOOST_INT256_ENDIAN_LITTLE_BYTE && !defined(BOOST_INT256_NO_CONSTEVAL_DETECTION)
+#  define BOOST_INT256_SIZE_CORES
+#endif
+
 // MinGW defines the MSVC platform macros (_M_AMD64, _M_IX86, _M_ARM64) for source
 // compatibility, but it provides the GNU intrinsics rather than the MSVC ones. Every
 // guard selecting an MSVC-only intrinsic (_umul128, __umulh, _udiv128, _BitScan*,

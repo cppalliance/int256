@@ -63,6 +63,31 @@ The builtin type is never the storage representation, so this macro changes perf
 - `BOOST_INT256_NO_SIMD`: The user may define this to disable the SSE2 and AVX2 equality paths and leave only the portable word-by-word comparison.
 As with the macro above, results are unaffected.
 
+[#optimize_for_size]
+- `BOOST_INT256_OPTIMIZE_FOR_SIZE`: Favors code size over speed.
+At run time, `+`, `-`, `*`, `/`, `%`, `<<`, `>>`, their compound assignments, `div`, the comparisons between two 256-bit values, `++`, `--`, unary minus and `abs` then call shared out-of-line routines that work on the bytes of their operands, instead of the word-based code that is otherwise inlined at every use.
+Bitwise operations stay inline, but work on 32-bit words, which avr-gcc compiles far more compactly than the 64-bit words.
+Comparisons with builtin integers keep the default code, which reaches the shared comparison.
+Constant evaluation is unaffected.
++
+This macro is defined automatically when compiling for 8-bit AVR (`pass:[__AVR__]`), where 64-bit arithmetic is emulated in software.
+There, with avr-gcc 14 and `-Os`, a program using all of those operations on both types takes about 12 KB of flash instead of about 150 KB, and one using only division and remainder about 4.6 KB instead of about 120 KB.
+Division is 4 to 5 times slower than the default code in our AVR measurements (2.6 times by a 32-bit divisor), shifts about 2 times slower, and addition, multiplication and negation up to 1.3 times slower.
+Comparisons, `++`, `abs` and bitwise operations are faster.
++
+The routines need little-endian storage and a compiler that can tell constant evaluation apart (GCC 9, Clang 9, MSVC 19.25 or later); elsewhere the macro has no effect.
+It may help on other targets without a hardware divider as well.
+Define it the same way in every translation unit of a program, since it changes the inline bodies of the operators.
++
+[source, c++]
+----
+#define BOOST_INT256_OPTIMIZE_FOR_SIZE   // must precede the first library header
+#include <boost/int256.hpp>
+----
+
+[#no_optimize_for_size]
+- `BOOST_INT256_NO_OPTIMIZE_FOR_SIZE`: Keeps the default code on AVR, where `BOOST_INT256_OPTIMIZE_FOR_SIZE` would otherwise be defined automatically.
+
 [#disable_exceptions]
 - `BOOST_INT256_DISABLE_EXCEPTIONS`: Allows exceptions to be disabled.
 This macro will automatically be defined in the presence of `-fno-exceptions` or similar MSVC flags.

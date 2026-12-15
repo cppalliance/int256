@@ -41,6 +41,14 @@ See xref:uint256.adoc[uint256], xref:int256.adoc[int256], xref:mixed_type_ops.ad
 
 Three defects found while implementing `int256` against Boost.Int128 as a reference were avoided rather than reproduced: `unsigned_value % INT128_MIN` dividing by zero (int256's `abs` of the minimum value is exact, so no such case arises), `int128 /= uint128` resolving to signed division instead of the mixed-type unsigned one (`int256`'s ten `operator@=(int256&, const uint256&)` overloads compute in the `uint256` domain explicitly), and a negative hex value printing its base prefix before the sign (`int256` always writes the sign first). The same three defects were also fixed in Boost.Int128 itself.
 
+=== Code size on AVR
+
+On 8-bit AVR, where 64-bit arithmetic is emulated in software, inlining the word-based operators cost kilobytes of flash per use with avr-gcc 14 and `-Os`: a single signed division took about 80 KB, and a program using every common operation on both types about 150 KB.
+`BOOST_INT256_OPTIMIZE_FOR_SIZE`, defined automatically on AVR, sends arithmetic, shifts, comparisons, increment, decrement, negation and `abs` through shared out-of-line routines at run time and computes bitwise operations on 32-bit words, which brings that program to about 12 KB.
+It can be turned off with `BOOST_INT256_NO_OPTIMIZE_FOR_SIZE`; see xref:config.adoc#optimize_for_size[Configuration Macros].
+A workflow builds the library with avr-gcc, runs it under simavr, and checks that the operations still fit a 16 KB part and division an 8 KB part.
+This follows https://github.com/boostorg/int128/issues/554[Boost.Int128 issue 554], which reported the same problem in Boost.Int128.
+
 === Platforms
 
 Tested on Ubuntu (x86_64, x86_32, s390x, aarch64, ARM32v7), macOS (x86_64 and Apple Silicon), Windows (x86_64, x86_32, ARM64), and emulated PPC64LE, with GCC 5 and later, Clang 5 and later, Visual Studio 2017 and later, Intel oneAPI DPC++ 2024.2 and later, and NVCC 12.8 and later.
