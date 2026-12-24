@@ -155,14 +155,18 @@ void test_to_chars_value_too_large()
         // for a zero value, so without an explicit check here this overran the
         // buffer by one byte.
         char nothing[1] {};
-        const auto overflows {boost::charconv::to_chars(nothing, nothing, uint256{}, 10)};
-        BOOST_TEST(!overflows);
+        const auto overflows_unsigned {boost::charconv::to_chars(nothing, nothing, uint256{}, 10)};
+        BOOST_TEST(!overflows_unsigned);
+        const auto overflows_signed {boost::charconv::to_chars(nothing, nothing, int256{}, 10)};
+        BOOST_TEST(!overflows_signed);
 
         // In every base, and for a nonzero value too.
         for (int base {2}; base <= 36; ++base)
         {
             BOOST_TEST(!boost::charconv::to_chars(nothing, nothing, uint256{}, base));
             BOOST_TEST(!boost::charconv::to_chars(nothing, nothing, uint256_max(), base));
+            BOOST_TEST(!boost::charconv::to_chars(nothing, nothing, int256{}, base));
+            BOOST_TEST(!boost::charconv::to_chars(nothing, nothing, int256_max(), base));
         }
     }
 }

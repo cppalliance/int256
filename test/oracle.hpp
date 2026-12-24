@@ -372,6 +372,11 @@ inline const std::vector<uint256>& edge_values()
 
 #if defined(BOOST_INT256_TEST_HAS_SIGNED)
 
+inline int256 int256_max()
+{
+    return int256{INT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+}
+
 // Prints an int256 the same way as a uint256: as its bit pattern, least
 // significant word first. The sign is visible in the top word, so no separate
 // minus-sign handling is needed here.
@@ -830,6 +835,7 @@ using int256_test::uint256_max;
 #if defined(BOOST_INT256_TEST_HAS_SIGNED)
 
 using int256_test::int256;
+using int256_test::int256_max;
 using int256_test::to_signed_bits;
 using int256_test::to_unsigned_bits;
 using int256_test::sign;
